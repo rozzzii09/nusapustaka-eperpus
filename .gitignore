@@ -21,6 +21,11 @@ public/uploads/covers/*
 Thumbs.db
 .vscode/
 
+# Laporan lokal / screenshot pengumpulan
+*.docx
+screenshots/
+PANDUAN_PENGUMPULAN_UAS.md
+
 .vercel
 .env*
 !.env.example
