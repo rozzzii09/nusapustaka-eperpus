@@ -9,6 +9,7 @@ const root = path.join(__dirname, '..');
 const jsFiles = [
   'server.js',
   'api/index.js',
+  'config/auth.js',
   'config/database.js',
   'routes/api.js',
   'public/assets/js/icons.js',

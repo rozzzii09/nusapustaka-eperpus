@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const mysql = require('mysql2/promise');
 const { Pool: PgPool, types: pgTypes } = require('pg');
+const { hashPassword } = require('./auth');
 
 // Pastikan DATE Postgres dikembalikan persis 'YYYY-MM-DD' tanpa geser zona waktu UTC
 pgTypes.setTypeParser(1082, (v) => v);
@@ -251,6 +252,40 @@ async function initPostgres() {
     `);
     console.log('[DB] Cloud PostgreSQL (Neon) berhasil diinisialisasi & diisi data awal.');
   }
+
+  // Migrasi idempoten tabel users (tetap jalan walau tabel buku sudah ada)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id SERIAL PRIMARY KEY,
+      nama VARCHAR(150) NOT NULL,
+      email VARCHAR(150) NOT NULL UNIQUE,
+      password_hash VARCHAR(255) NOT NULL,
+      role VARCHAR(20) NOT NULL DEFAULT 'anggota' CHECK (role IN ('admin', 'anggota')),
+      anggota_id INTEGER DEFAULT NULL REFERENCES anggota(id) ON DELETE SET NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  const userCnt = await pool.query('SELECT COUNT(*) AS cnt FROM users');
+  if (Number(userCnt.rows[0]?.cnt || 0) === 0) {
+    const adminHash = hashPassword('admin123');
+    const memberHash = hashPassword('anggota123');
+    const raka = await pool.query("SELECT id FROM anggota WHERE kode_anggota = 'AGT-2026-001' LIMIT 1");
+    const nabila = await pool.query("SELECT id FROM anggota WHERE kode_anggota = 'AGT-2026-002' LIMIT 1");
+    await pool.query(
+      `INSERT INTO users (nama, email, password_hash, role, anggota_id) VALUES
+       ($1, $2, $3, 'admin', NULL),
+       ($4, $5, $6, 'anggota', $7),
+       ($8, $9, $10, 'anggota', $11)
+       ON CONFLICT (email) DO NOTHING`,
+      [
+        'Admin Pustakawan', 'admin@eperpus.id', adminHash,
+        'Raka Pratama Putra', 'raka.pratama@kampus.ac.id', memberHash, raka.rows[0]?.id || null,
+        'Nabila Aulia Rahma', 'nabila.aulia@kampus.ac.id', memberHash, nabila.rows[0]?.id || null,
+      ]
+    );
+    console.log('[DB] Akun default users (admin & 2 anggota) berhasil dibuat di Cloud PostgreSQL.');
+  }
 }
 
 /* ---------- Schema & Seed MySQL (Laragon / Cloud MySQL) ---------- */
@@ -315,6 +350,40 @@ async function initMysql() {
         .replace(/USE\s+`?[^;\s`]+`?\s*;/i, '');
       await conn.query(sql);
       console.log(`[DB] Database MySQL "${safeDbName}" berhasil dibuat & diisi data awal.`);
+    }
+
+    // Migrasi idempoten tabel users (tetap jalan walau tabel buku sudah ada)
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS users (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        nama VARCHAR(150) NOT NULL,
+        email VARCHAR(150) NOT NULL UNIQUE,
+        password_hash VARCHAR(255) NOT NULL,
+        role ENUM('admin', 'anggota') NOT NULL DEFAULT 'anggota',
+        anggota_id INT DEFAULT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT fk_users_anggota FOREIGN KEY (anggota_id) REFERENCES anggota(id) ON DELETE SET NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    const [userCntRows] = await conn.query('SELECT COUNT(*) AS cnt FROM users');
+    if (Number(userCntRows[0]?.cnt || 0) === 0) {
+      const adminHash = hashPassword('admin123');
+      const memberHash = hashPassword('anggota123');
+      const [rakaRows] = await conn.query("SELECT id FROM anggota WHERE kode_anggota = 'AGT-2026-001' LIMIT 1");
+      const [nabilaRows] = await conn.query("SELECT id FROM anggota WHERE kode_anggota = 'AGT-2026-002' LIMIT 1");
+      await conn.execute(
+        `INSERT IGNORE INTO users (nama, email, password_hash, role, anggota_id) VALUES
+         (?, ?, ?, 'admin', NULL),
+         (?, ?, ?, 'anggota', ?),
+         (?, ?, ?, 'anggota', ?)`,
+        [
+          'Admin Pustakawan', 'admin@eperpus.id', adminHash,
+          'Raka Pratama Putra', 'raka.pratama@kampus.ac.id', memberHash, rakaRows[0]?.id || null,
+          'Nabila Aulia Rahma', 'nabila.aulia@kampus.ac.id', memberHash, nabilaRows[0]?.id || null,
+        ]
+      );
+      console.log('[DB] Akun default users (admin & 2 anggota) berhasil dibuat di MySQL.');
     }
   } finally {
     await conn.end();

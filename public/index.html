@@ -41,10 +41,10 @@
         </button>
         <button type="button" class="nav-tab" data-tab="peminjaman">
           <span data-icon="arrowLeftRight" data-size="16"></span>
-          Peminjaman
+          <span id="navLoanLabel">Peminjaman</span>
           <span class="nav-badge" id="badgePeminjaman">0</span>
         </button>
-        <button type="button" class="nav-tab" data-tab="anggota">
+        <button type="button" class="nav-tab" data-tab="anggota" data-role="admin">
           <span data-icon="users" data-size="16"></span>
           Data Anggota
           <span class="nav-badge" id="badgeAnggota">0</span>
@@ -58,10 +58,26 @@
         <button type="button" class="btn btn-icon" id="btnThemeToggle" title="Ganti tema terang/gelap" aria-label="Ganti tema">
           <span id="themeIconWrap"></span>
         </button>
-        <button type="button" class="btn btn-primary topbar-add-btn" id="btnAddBookTop">
+        <button type="button" class="btn btn-primary topbar-add-btn" id="btnAddBookTop" data-role="admin">
           <span data-icon="plus" data-size="17"></span>
           Tambah Buku
         </button>
+        <button type="button" class="btn btn-secondary" id="btnOpenLogin">
+          <span data-icon="logIn" data-size="16"></span>
+          <span>Masuk</span>
+        </button>
+        <div class="user-menu" id="userMenu" style="display: none;">
+          <div class="user-chip" id="userChip">
+            <span class="user-avatar" id="userAvatar">A</span>
+            <span class="user-meta">
+              <span class="user-name" id="userName">Admin</span>
+              <span class="role-tag role-admin" id="userRoleTag">Admin</span>
+            </span>
+          </div>
+          <button type="button" class="btn btn-icon" id="btnLogout" title="Keluar" aria-label="Keluar">
+            <span data-icon="logOut" data-size="17"></span>
+          </button>
+        </div>
       </div>
     </div>
   </header>
@@ -106,9 +122,9 @@
           <div class="hero-actions">
             <button type="button" class="btn btn-hero-light" id="btnHeroLoan">
               <span data-icon="plus" data-size="17"></span>
-              Catat Peminjaman
+              Pinjam Buku
             </button>
-            <button type="button" class="btn btn-hero-glass" id="btnHeroBook">
+            <button type="button" class="btn btn-hero-glass" id="btnHeroBook" data-role="admin">
               <span data-icon="bookOpen" data-size="17"></span>
               Tambah Buku
             </button>
@@ -148,7 +164,7 @@
 
         <article class="stat-card">
           <div class="stat-top">
-            <span class="stat-label">Sedang Dipinjam</span>
+            <span class="stat-label" id="statDipinjamLabel">Sedang Dipinjam</span>
             <div class="stat-icon amber" data-icon="clock" data-size="20"></div>
           </div>
           <div class="stat-value-row">
@@ -185,7 +201,7 @@
             <p class="section-subtitle" id="bookResultInfo">Memuat koleksi buku...</p>
           </div>
           <div class="section-actions">
-            <button type="button" class="btn btn-primary" id="btnAddBookSection">
+            <button type="button" class="btn btn-primary" id="btnAddBookSection" data-role="admin">
               <span data-icon="plus" data-size="16"></span>
               Tambah Buku Baru
             </button>
@@ -239,7 +255,7 @@
       <section class="tab-panel" id="panel-peminjaman" aria-label="Sirkulasi Peminjaman">
         <div class="section-header">
           <div>
-            <h2 class="section-title">Sirkulasi Peminjaman</h2>
+            <h2 class="section-title" id="loanSectionTitle">Sirkulasi Peminjaman</h2>
             <p class="section-subtitle" id="loanResultInfo">Kelola transaksi pinjam, pengembalian 1-klik, dan denda otomatis.</p>
           </div>
           <div class="section-actions">
@@ -319,10 +335,10 @@
     </button>
     <button type="button" class="mobile-nav-btn" data-tab="peminjaman">
       <span data-icon="arrowLeftRight" data-size="19"></span>
-      <span>Pinjam</span>
+      <span id="mobileLoanLabel">Pinjam</span>
       <span class="mobile-nav-dot" id="mobileLoanBadge" style="display: none;">0</span>
     </button>
-    <button type="button" class="mobile-nav-btn" data-tab="anggota">
+    <button type="button" class="mobile-nav-btn" data-tab="anggota" data-role="admin">
       <span data-icon="users" data-size="19"></span>
       <span>Anggota</span>
     </button>
@@ -477,9 +493,12 @@
               <label class="form-label" for="loanBukuId">Pilih Buku <span class="req">*</span></label>
               <select class="select" id="loanBukuId" name="buku_id" required></select>
             </div>
-            <div class="form-group full">
+            <div class="form-group full" id="loanMemberSelectGroup">
               <label class="form-label" for="loanAnggotaId">Pilih Anggota <span class="req">*</span></label>
               <select class="select" id="loanAnggotaId" name="anggota_id" required></select>
+            </div>
+            <div class="form-group full" id="loanMemberReadonly" style="display: none;">
+              <div class="callout" id="loanMemberInfoText"></div>
             </div>
             <div class="form-group">
               <label class="form-label" for="loanTglPinjam">Tanggal Pinjam <span class="req">*</span></label>
@@ -630,6 +649,81 @@
           <span data-icon="trash" data-size="16"></span>
           Ya, Hapus
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================
+       MODAL 7: Login / Daftar Anggota (2 Role: Admin & Anggota)
+       ====================================================== -->
+  <div class="modal-backdrop" id="modalAuth" role="dialog" aria-modal="true" aria-labelledby="modalAuthTitle">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3 class="modal-title" id="modalAuthTitle">Masuk ke NusaPustaka</h3>
+        <button type="button" class="btn btn-ghost btn-icon-sm" data-close-modal aria-label="Tutup">
+          <span data-icon="close" data-size="18"></span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="auth-tabs" role="tablist">
+          <button type="button" class="auth-tab active" data-auth-tab="login">Masuk</button>
+          <button type="button" class="auth-tab" data-auth-tab="register">Daftar Anggota</button>
+        </div>
+
+        <form id="formLogin" class="auth-panel active">
+          <div class="form-group">
+            <label class="form-label" for="loginEmail">Email <span class="req">*</span></label>
+            <input type="email" class="input" id="loginEmail" required autocomplete="username" placeholder="nama@email.com">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="loginPassword">Password <span class="req">*</span></label>
+            <input type="password" class="input" id="loginPassword" required autocomplete="current-password" placeholder="Masukkan password">
+          </div>
+          <button type="submit" class="btn btn-primary" id="btnSubmitLogin" style="width: 100%; margin-top: 4px;">
+            <span data-icon="logIn" data-size="16"></span>
+            Masuk
+          </button>
+
+          <div class="demo-accounts">
+            <div class="demo-title">Akun Demo</div>
+            <div class="demo-btns">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnFillAdmin">
+                <span data-icon="shield" data-size="14"></span>
+                Admin (admin@eperpus.id)
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnFillMember">
+                <span data-icon="user" data-size="14"></span>
+                Anggota (raka.pratama@...)
+              </button>
+            </div>
+          </div>
+        </form>
+
+        <form id="formRegister" class="auth-panel">
+          <div class="form-group">
+            <label class="form-label" for="regNama">Nama Lengkap <span class="req">*</span></label>
+            <input type="text" class="input" id="regNama" required placeholder="Nama lengkap Anda">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="regEmail">Email <span class="req">*</span></label>
+            <input type="email" class="input" id="regEmail" required autocomplete="email" placeholder="nama@kampus.ac.id">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="regInstansi">Program Studi / Instansi <span class="req">*</span></label>
+            <input type="text" class="input" id="regInstansi" required placeholder="Teknik Informatika">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="regTelepon">No. Telepon / WhatsApp</label>
+            <input type="text" class="input" id="regTelepon" placeholder="08xx-xxxx-xxxx">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="regPassword">Password <span class="req">*</span></label>
+            <input type="password" class="input" id="regPassword" required minlength="6" autocomplete="new-password" placeholder="Minimal 6 karakter">
+          </div>
+          <button type="submit" class="btn btn-primary" id="btnSubmitRegister" style="width: 100%; margin-top: 4px;">
+            Daftar &amp; Masuk
+          </button>
+        </form>
       </div>
     </div>
   </div>

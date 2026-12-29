@@ -11,6 +11,7 @@ CREATE DATABASE IF NOT EXISTS db_eperpus
 USE db_eperpus;
 
 DROP TABLE IF EXISTS peminjaman;
+DROP TABLE IF EXISTS users;
 DROP TABLE IF EXISTS anggota;
 DROP TABLE IF EXISTS buku;
 
@@ -48,6 +49,20 @@ CREATE TABLE anggota (
   instansi VARCHAR(120) NOT NULL DEFAULT '',
   status ENUM('aktif', 'nonaktif') NOT NULL DEFAULT 'aktif',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ----------------------------------------------------------
+-- Tabel: users (akun login 2 role: admin & anggota)
+-- ----------------------------------------------------------
+CREATE TABLE users (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  nama VARCHAR(150) NOT NULL,
+  email VARCHAR(150) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  role ENUM('admin', 'anggota') NOT NULL DEFAULT 'anggota',
+  anggota_id INT DEFAULT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_users_anggota FOREIGN KEY (anggota_id) REFERENCES anggota(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------

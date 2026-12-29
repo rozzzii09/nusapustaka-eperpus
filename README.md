@@ -22,6 +22,13 @@ npm start
 
 Buka `http://localhost:3000` di browser.
 
+## Akun Demo
+
+- Admin/Pustakawan: `admin@eperpus.id` / `admin123`
+- Anggota: `raka.pratama@kampus.ac.id` / `anggota123`
+
+Pengguna baru juga dapat mendaftar sendiri sebagai Anggota lewat tombol **Masuk**.
+
 ## Demo
 
 https://nusapustaka-eperpus.vercel.app

@@ -6,8 +6,19 @@ const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
 const db = require('../config/database');
+const {
+  hashPassword,
+  verifyPassword,
+  createSessionToken,
+  setSessionCookie,
+  clearSessionCookie,
+  attachUser,
+  requireAuth,
+  requireAdmin,
+} = require('../config/auth');
 
 const router = express.Router();
+router.use(attachUser);
 
 const IS_VERCEL = Boolean(process.env.VERCEL);
 const DENDA_PER_HARI = Number(process.env.DENDA_PER_HARI || 1000);
@@ -167,10 +178,141 @@ router.get('/health', async (_req, res) => {
 });
 
 /* ==========================================================
-   BOOTSTRAP (semua data + statistik ringkas)
+   AUTH (Login, Register Anggota, Logout, Me)
    ========================================================== */
-router.get('/bootstrap', async (_req, res, next) => {
+router.get('/auth/me', (req, res) => {
+  return sendJson(res, true, 'Status sesi.', { user: req.user });
+});
+
+router.post('/auth/login', async (req, res, next) => {
   try {
+    const b = req.body || {};
+    const email = String(b.email || '').trim().toLowerCase();
+    const password = String(b.password || '');
+
+    if (!email || !password) {
+      return sendJson(res, false, 'Email dan password wajib diisi.', null, 400);
+    }
+
+    const [rows] = await db.execute(
+      `SELECT u.id, u.nama, u.email, u.password_hash, u.role, u.anggota_id, a.status AS anggota_status
+       FROM users u
+       LEFT JOIN anggota a ON a.id = u.anggota_id
+       WHERE LOWER(u.email) = ?
+       LIMIT 1`,
+      [email]
+    );
+    if (rows.length === 0 || !verifyPassword(password, rows[0].password_hash)) {
+      return sendJson(res, false, 'Email atau password salah.', null, 401);
+    }
+
+    const row = rows[0];
+    if (row.role === 'anggota' && row.anggota_status === 'nonaktif') {
+      return sendJson(res, false, 'Akun anggota Anda berstatus nonaktif. Hubungi pustakawan.', null, 403);
+    }
+
+    const user = {
+      id: Number(row.id),
+      nama: row.nama,
+      email: row.email,
+      role: row.role === 'admin' ? 'admin' : 'anggota',
+      anggota_id: row.anggota_id ? Number(row.anggota_id) : null,
+    };
+
+    setSessionCookie(res, createSessionToken(user));
+    return sendJson(res, true, `Selamat datang, ${user.nama}.`, { user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/auth/register', async (req, res, next) => {
+  try {
+    const b = req.body || {};
+    const nama = String(b.nama || '').trim();
+    const email = String(b.email || '').trim().toLowerCase();
+    const instansi = String(b.instansi || '').trim();
+    const telepon = String(b.telepon || '').trim();
+    const password = String(b.password || '');
+
+    if (!nama || !email || !instansi || !password) {
+      return sendJson(res, false, 'Nama, email, program studi/instansi, dan password wajib diisi.', null, 400);
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return sendJson(res, false, 'Format alamat email tidak valid.', null, 400);
+    }
+    if (password.length < 6) {
+      return sendJson(res, false, 'Password minimal 6 karakter.', null, 400);
+    }
+
+    const out = await db.withTransaction(async (tx) => {
+      const [dup] = await tx.execute('SELECT id FROM users WHERE LOWER(email) = ?', [email]);
+      if (dup.length > 0) {
+        return { status: 400, message: 'Email sudah terdaftar. Silakan masuk.' };
+      }
+
+      const [existingMembers] = await tx.execute(
+        'SELECT id, status FROM anggota WHERE LOWER(email) = ? LIMIT 1',
+        [email]
+      );
+      let anggotaId;
+      if (existingMembers.length > 0) {
+        if (existingMembers[0].status === 'nonaktif') {
+          return { status: 403, message: 'Email terdaftar sebagai anggota nonaktif. Hubungi pustakawan.' };
+        }
+        anggotaId = Number(existingMembers[0].id);
+      } else {
+        const yearNow = db.todayWIB().slice(0, 4);
+        const kodeAnggota = await generateCode(tx, 'anggota', 'kode_anggota', `AGT-${yearNow}-`);
+        const [insMember] = await tx.execute(
+          `INSERT INTO anggota (kode_anggota, nama, email, telepon, instansi, status)
+           VALUES (?, ?, ?, ?, ?, 'aktif')`,
+          [kodeAnggota, nama, email, telepon, instansi]
+        );
+        anggotaId = Number(insMember.insertId);
+      }
+
+      const pwHash = hashPassword(password);
+      const [insUser] = await tx.execute(
+        `INSERT INTO users (nama, email, password_hash, role, anggota_id)
+         VALUES (?, ?, ?, 'anggota', ?)`,
+        [nama, email, pwHash, anggotaId]
+      );
+
+      return {
+        ok: true,
+        user: {
+          id: Number(insUser.insertId),
+          nama,
+          email,
+          role: 'anggota',
+          anggota_id: anggotaId,
+        },
+      };
+    });
+
+    if (!out.ok) return sendJson(res, false, out.message, null, out.status);
+    setSessionCookie(res, createSessionToken(out.user));
+    return sendJson(res, true, 'Pendaftaran berhasil. Anda sudah masuk sebagai Anggota.', { user: out.user }, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/auth/logout', (_req, res) => {
+  clearSessionCookie(res);
+  return sendJson(res, true, 'Berhasil keluar dari akun.');
+});
+
+/* ==========================================================
+   BOOTSTRAP (data disesuaikan per role: guest / anggota / admin)
+   ========================================================== */
+router.get('/bootstrap', async (req, res, next) => {
+  try {
+    const user = req.user;
+    const isAdmin = user?.role === 'admin';
+    const isMember = user?.role === 'anggota' && user?.anggota_id;
+
     const [bukuRows] = await db.query(`
       SELECT
         b.*,
@@ -179,32 +321,77 @@ router.get('/bootstrap', async (_req, res, next) => {
       ORDER BY b.id DESC
     `);
 
-    const [anggotaRows] = await db.query(`
-      SELECT
-        a.*,
-        (SELECT COUNT(*) FROM peminjaman p WHERE p.anggota_id = a.id AND p.status = 'dipinjam') AS pinjaman_aktif
-      FROM anggota a
-      ORDER BY a.id DESC
-    `);
-
-    const [rawLoans] = await db.query(`
-      SELECT
-        p.*,
-        b.judul AS buku_judul,
-        b.kode_buku AS buku_kode,
-        b.penulis AS buku_penulis,
-        b.warna_sampul AS buku_warna,
-        b.sampul_url AS buku_sampul,
-        a.nama AS anggota_nama,
-        a.kode_anggota AS anggota_kode,
-        a.instansi AS anggota_instansi
-      FROM peminjaman p
-      INNER JOIN buku b ON b.id = p.buku_id
-      INNER JOIN anggota a ON a.id = p.anggota_id
-      ORDER BY CASE WHEN p.status = 'dipinjam' THEN 0 ELSE 1 END, p.tanggal_jatuh_tempo ASC, p.id DESC
-    `);
-
     const today = db.todayWIB();
+    let anggota = [];
+    let anggotaAktif = 0;
+    let totalAnggota = 0;
+
+    if (isAdmin) {
+      const [anggotaRows] = await db.query(`
+        SELECT
+          a.*,
+          (SELECT COUNT(*) FROM peminjaman p WHERE p.anggota_id = a.id AND p.status = 'dipinjam') AS pinjaman_aktif
+        FROM anggota a
+        ORDER BY a.id DESC
+      `);
+      totalAnggota = anggotaRows.length;
+      anggota = anggotaRows.map((a) => {
+        if (a.status === 'aktif') anggotaAktif++;
+        return {
+          ...a,
+          id: Number(a.id),
+          pinjaman_aktif: Number(a.pinjaman_aktif || 0),
+        };
+      });
+    } else {
+      const [cntRows] = await db.query(
+        "SELECT COUNT(*) AS aktif, (SELECT COUNT(*) FROM anggota) AS total FROM anggota WHERE status = 'aktif'"
+      );
+      anggotaAktif = Number(cntRows[0]?.aktif || 0);
+      totalAnggota = Number(cntRows[0]?.total || 0);
+    }
+
+    let rawLoans = [];
+    if (isAdmin) {
+      const [rows] = await db.query(`
+        SELECT
+          p.*,
+          b.judul AS buku_judul,
+          b.kode_buku AS buku_kode,
+          b.penulis AS buku_penulis,
+          b.warna_sampul AS buku_warna,
+          b.sampul_url AS buku_sampul,
+          a.nama AS anggota_nama,
+          a.kode_anggota AS anggota_kode,
+          a.instansi AS anggota_instansi
+        FROM peminjaman p
+        INNER JOIN buku b ON b.id = p.buku_id
+        INNER JOIN anggota a ON a.id = p.anggota_id
+        ORDER BY CASE WHEN p.status = 'dipinjam' THEN 0 ELSE 1 END, p.tanggal_jatuh_tempo ASC, p.id DESC
+      `);
+      rawLoans = rows;
+    } else if (isMember) {
+      const [rows] = await db.execute(
+        `SELECT
+          p.*,
+          b.judul AS buku_judul,
+          b.kode_buku AS buku_kode,
+          b.penulis AS buku_penulis,
+          b.warna_sampul AS buku_warna,
+          b.sampul_url AS buku_sampul,
+          a.nama AS anggota_nama,
+          a.kode_anggota AS anggota_kode,
+          a.instansi AS anggota_instansi
+        FROM peminjaman p
+        INNER JOIN buku b ON b.id = p.buku_id
+        INNER JOIN anggota a ON a.id = p.anggota_id
+        WHERE p.anggota_id = ?
+        ORDER BY CASE WHEN p.status = 'dipinjam' THEN 0 ELSE 1 END, p.tanggal_jatuh_tempo ASC, p.id DESC`,
+        [Number(user.anggota_id)]
+      );
+      rawLoans = rows;
+    }
+
     let dipinjamAktif = 0;
     let terlambatAktif = 0;
     let totalDenda = 0;
@@ -237,6 +424,13 @@ router.get('/bootstrap', async (_req, res, next) => {
       };
     });
 
+    if (!user) {
+      const [loanSummary] = await db.query(
+        "SELECT COUNT(*) AS aktif FROM peminjaman WHERE status = 'dipinjam'"
+      );
+      dipinjamAktif = Number(loanSummary[0]?.aktif || 0);
+    }
+
     let totalEksemplar = 0;
     let stokTersedia = 0;
     const buku = bukuRows.map((b) => {
@@ -254,17 +448,8 @@ router.get('/bootstrap', async (_req, res, next) => {
       };
     });
 
-    let anggotaAktif = 0;
-    const anggota = anggotaRows.map((a) => {
-      if (a.status === 'aktif') anggotaAktif++;
-      return {
-        ...a,
-        id: Number(a.id),
-        pinjaman_aktif: Number(a.pinjaman_aktif || 0),
-      };
-    });
-
     return sendJson(res, true, 'Data perpustakaan berhasil dimuat.', {
+      user,
       today,
       denda_per_hari: DENDA_PER_HARI,
       kategori_default: DEFAULT_CATEGORIES,
@@ -275,7 +460,7 @@ router.get('/bootstrap', async (_req, res, next) => {
         dipinjam_aktif: dipinjamAktif,
         terlambat_aktif: terlambatAktif,
         anggota_aktif: anggotaAktif,
-        total_anggota: anggota.length,
+        total_anggota: totalAnggota,
         total_denda: totalDenda,
       },
       buku,
@@ -290,7 +475,7 @@ router.get('/bootstrap', async (_req, res, next) => {
 /* ==========================================================
    CRUD BUKU
    ========================================================== */
-router.post('/buku', upload.single('sampul_file'), async (req, res, next) => {
+router.post('/buku', requireAdmin, upload.single('sampul_file'), async (req, res, next) => {
   try {
     const b = req.body || {};
     const judul = String(b.judul || '').trim();
@@ -350,7 +535,7 @@ router.post('/buku', upload.single('sampul_file'), async (req, res, next) => {
   }
 });
 
-router.put('/buku/:id', upload.single('sampul_file'), async (req, res, next) => {
+router.put('/buku/:id', requireAdmin, upload.single('sampul_file'), async (req, res, next) => {
   try {
     const id = Number(req.params.id || 0);
     if (id <= 0) {
@@ -438,7 +623,7 @@ router.put('/buku/:id', upload.single('sampul_file'), async (req, res, next) => 
   }
 });
 
-router.delete('/buku/:id', async (req, res, next) => {
+router.delete('/buku/:id', requireAdmin, async (req, res, next) => {
   try {
     const id = Number(req.params.id || 0);
     if (id <= 0) return sendJson(res, false, 'ID buku tidak valid.', null, 400);
@@ -471,7 +656,7 @@ router.delete('/buku/:id', async (req, res, next) => {
 /* ==========================================================
    CRUD ANGGOTA
    ========================================================== */
-router.post('/anggota', async (req, res, next) => {
+router.post('/anggota', requireAdmin, async (req, res, next) => {
   try {
     const b = req.body || {};
     const nama = String(b.nama || '').trim();
@@ -510,7 +695,7 @@ router.post('/anggota', async (req, res, next) => {
   }
 });
 
-router.put('/anggota/:id', async (req, res, next) => {
+router.put('/anggota/:id', requireAdmin, async (req, res, next) => {
   try {
     const id = Number(req.params.id || 0);
     if (id <= 0) return sendJson(res, false, 'ID anggota tidak valid.', null, 400);
@@ -552,7 +737,7 @@ router.put('/anggota/:id', async (req, res, next) => {
   }
 });
 
-router.delete('/anggota/:id', async (req, res, next) => {
+router.delete('/anggota/:id', requireAdmin, async (req, res, next) => {
   try {
     const id = Number(req.params.id || 0);
     if (id <= 0) return sendJson(res, false, 'ID anggota tidak valid.', null, 400);
@@ -584,11 +769,11 @@ router.delete('/anggota/:id', async (req, res, next) => {
 /* ==========================================================
    CRUD PEMINJAMAN (+ Pengembalian 1-Klik)
    ========================================================== */
-router.post('/peminjaman', async (req, res, next) => {
+router.post('/peminjaman', requireAuth, async (req, res, next) => {
   try {
     const b = req.body || {};
     const bukuId = Number(b.buku_id || 0);
-    const anggotaId = Number(b.anggota_id || 0);
+    const anggotaId = req.user.role === 'anggota' ? Number(req.user.anggota_id || 0) : Number(b.anggota_id || 0);
     const tglPinjam = String(b.tanggal_pinjam || db.todayWIB()).trim();
     const tglJatuhTempo = String(b.tanggal_jatuh_tempo || '').trim();
     const catatan = String(b.catatan || '').trim();
@@ -601,6 +786,12 @@ router.post('/peminjaman', async (req, res, next) => {
     }
     if (tglJatuhTempo < tglPinjam) {
       return sendJson(res, false, 'Tanggal jatuh tempo tidak boleh sebelum tanggal pinjam.', null, 400);
+    }
+    if (req.user.role === 'anggota') {
+      const dur = daysBetween(tglPinjam, tglJatuhTempo);
+      if (dur < 1 || dur > 14) {
+        return sendJson(res, false, 'Durasi pinjam anggota maksimal 1 sampai 14 hari.', null, 400);
+      }
     }
 
     const out = await db.withTransaction(async (tx) => {
@@ -639,7 +830,7 @@ router.post('/peminjaman', async (req, res, next) => {
   }
 });
 
-router.post('/peminjaman/:id/return', async (req, res, next) => {
+router.post('/peminjaman/:id/return', requireAdmin, async (req, res, next) => {
   try {
     const id = Number(req.params.id || 0);
     const b = req.body || {};
@@ -675,7 +866,7 @@ router.post('/peminjaman/:id/return', async (req, res, next) => {
   }
 });
 
-router.put('/peminjaman/:id', async (req, res, next) => {
+router.put('/peminjaman/:id', requireAdmin, async (req, res, next) => {
   try {
     const id = Number(req.params.id || 0);
     const b = req.body || {};
@@ -741,7 +932,7 @@ router.put('/peminjaman/:id', async (req, res, next) => {
   }
 });
 
-router.delete('/peminjaman/:id', async (req, res, next) => {
+router.delete('/peminjaman/:id', requireAdmin, async (req, res, next) => {
   try {
     const id = Number(req.params.id || 0);
     if (id <= 0) return sendJson(res, false, 'ID peminjaman tidak valid.', null, 400);

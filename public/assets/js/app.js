@@ -8,6 +8,7 @@
   const THEMES = ['indigo', 'emerald', 'amber', 'rose', 'cyan', 'violet'];
 
   const state = {
+    user: null,
     today: '',
     dendaPerHari: 1000,
     categories: [],
@@ -154,10 +155,72 @@
     return payload;
   }
 
+  function isAdmin() {
+    return state.user?.role === 'admin';
+  }
+
+  function applyRoleVisibility() {
+    const admin = isAdmin();
+    const user = state.user;
+
+    $$('[data-role="admin"]').forEach((el) => {
+      el.style.display = admin ? '' : 'none';
+    });
+
+    const mobileNav = $('.mobile-nav');
+    if (mobileNav) {
+      mobileNav.classList.toggle('cols-3', !admin);
+    }
+
+    if (user) {
+      $('#btnOpenLogin').style.display = 'none';
+      $('#userMenu').style.display = 'inline-flex';
+      $('#userAvatar').textContent = getInitials(user.nama);
+      $('#userName').textContent = user.nama;
+      const tag = $('#userRoleTag');
+      tag.textContent = admin ? 'Admin' : 'Anggota';
+      tag.className = `role-tag ${admin ? 'role-admin' : 'role-anggota'}`;
+    } else {
+      $('#btnOpenLogin').style.display = 'inline-flex';
+      $('#userMenu').style.display = 'none';
+    }
+
+    const loanLabel = admin ? 'Peminjaman' : 'Pinjaman Saya';
+    $('#navLoanLabel').textContent = loanLabel;
+    $('#mobileLoanLabel').textContent = admin ? 'Pinjam' : 'Saya';
+    $('#loanSectionTitle').textContent = admin ? 'Sirkulasi Peminjaman' : 'Pinjaman Saya';
+    $('#statDipinjamLabel').textContent = user && !admin ? 'Pinjaman Saya' : 'Sedang Dipinjam';
+
+    if (!admin && state.activeTab === 'anggota') {
+      switchTab('katalog');
+    }
+    if (!user && state.activeTab === 'peminjaman') {
+      switchTab('katalog');
+    }
+  }
+
+  function openAuthModal(tab = 'login') {
+    switchAuthTab(tab);
+    openModal('modalAuth');
+    setTimeout(() => {
+      if (tab === 'register') $('#regNama').focus();
+      else $('#loginEmail').focus();
+    }, 80);
+  }
+
+  function switchAuthTab(tab) {
+    const isLogin = tab === 'login';
+    $('#modalAuthTitle').textContent = isLogin ? 'Masuk ke NusaPustaka' : 'Daftar Akun Anggota';
+    $$('.auth-tab').forEach((b) => b.classList.toggle('active', b.dataset.authTab === tab));
+    $('#formLogin').classList.toggle('active', isLogin);
+    $('#formRegister').classList.toggle('active', !isLogin);
+  }
+
   async function loadBootstrap(showNotice = false) {
     try {
       const payload = await apiRequest('/bootstrap');
       const d = payload.data;
+      state.user = d.user || null;
       state.today = d.today || new Date().toISOString().slice(0, 10);
       state.dendaPerHari = Number(d.denda_per_hari || 1000);
       state.stats = d.stats || {};
@@ -170,14 +233,15 @@
       state.buku.forEach((b) => { if (b.kategori) catSet.add(b.kategori); });
       state.categories = Array.from(catSet);
 
+      applyRoleVisibility();
       renderAll();
-      if (showNotice) showToast('Data berhasil disinkronkan dari MySQL.', 'info');
+      if (showNotice) showToast('Data berhasil disinkronkan.', 'info');
     } catch (err) {
       showToast(err.message, 'error');
       $('#booksContainer').innerHTML = `
         <div class="empty-state">
           <div class="empty-icon">${window.icon('alertTriangle', 26)}</div>
-          <h3>Gagal terhubung ke MySQL Laragon</h3>
+          <h3>Gagal terhubung ke server</h3>
           <p>${esc(err.message)}</p>
           <button type="button" class="btn btn-primary" onclick="location.reload()">Coba Lagi</button>
         </div>
@@ -337,6 +401,7 @@
     }
 
     if (state.viewMode === 'table') {
+      const admin = isAdmin();
       container.innerHTML = `
         <div class="table-card">
           <table class="responsive-table">
@@ -377,8 +442,10 @@
                     <div class="cell-actions">
                       <button type="button" class="btn btn-soft btn-sm" data-action="borrow-book" data-id="${b.id}" ${b.stok_tersedia <= 0 ? 'disabled' : ''}>Pinjam</button>
                       <button type="button" class="btn btn-secondary btn-icon-sm" data-action="detail-book" data-id="${b.id}" title="Detail">${window.icon('eye', 15)}</button>
-                      <button type="button" class="btn btn-secondary btn-icon-sm" data-action="edit-book" data-id="${b.id}" title="Edit">${window.icon('edit', 15)}</button>
-                      <button type="button" class="btn btn-danger-soft btn-icon-sm" data-action="delete-book" data-id="${b.id}" title="Hapus">${window.icon('trash', 15)}</button>
+                      ${admin ? `
+                        <button type="button" class="btn btn-secondary btn-icon-sm" data-action="edit-book" data-id="${b.id}" title="Edit">${window.icon('edit', 15)}</button>
+                        <button type="button" class="btn btn-danger-soft btn-icon-sm" data-action="delete-book" data-id="${b.id}" title="Hapus">${window.icon('trash', 15)}</button>
+                      ` : ''}
                     </div>
                   </td>
                 </tr>
@@ -390,6 +457,7 @@
       return;
     }
 
+    const admin = isAdmin();
     container.innerHTML = `
       <div class="book-grid">
         ${list.map((b) => {
@@ -418,8 +486,10 @@
                   ${b.stok_tersedia > 0 ? 'Pinjam' : 'Habis'}
                 </button>
                 <button type="button" class="btn btn-secondary btn-icon-sm" data-action="detail-book" data-id="${b.id}" title="Lihat Detail">${window.icon('eye', 15)}</button>
-                <button type="button" class="btn btn-secondary btn-icon-sm" data-action="edit-book" data-id="${b.id}" title="Edit Buku">${window.icon('edit', 15)}</button>
-                <button type="button" class="btn btn-danger-soft btn-icon-sm" data-action="delete-book" data-id="${b.id}" title="Hapus Buku">${window.icon('trash', 15)}</button>
+                ${admin ? `
+                  <button type="button" class="btn btn-secondary btn-icon-sm" data-action="edit-book" data-id="${b.id}" title="Edit Buku">${window.icon('edit', 15)}</button>
+                  <button type="button" class="btn btn-danger-soft btn-icon-sm" data-action="delete-book" data-id="${b.id}" title="Hapus Buku">${window.icon('trash', 15)}</button>
+                ` : ''}
               </div>
             </article>
           `;
@@ -459,6 +529,7 @@
       return;
     }
 
+    const admin = isAdmin();
     container.innerHTML = `
       <div class="table-card">
         <table class="responsive-table">
@@ -469,7 +540,7 @@
               <th>Jadwal</th>
               <th>Status</th>
               <th>Denda</th>
-              <th style="text-align: right;">Aksi</th>
+              <th style="text-align: right;">${admin ? 'Aksi' : 'Keterangan'}</th>
             </tr>
           </thead>
           <tbody>
@@ -491,6 +562,18 @@
               const returnInfo = p.status === 'dikembalikan'
                 ? `<div class="cell-sub nowrap" style="color: var(--emerald);">Kembali: ${formatDateID(p.tanggal_kembali)}</div>`
                 : `<div class="cell-sub nowrap">Tempo: ${formatDateID(p.tanggal_jatuh_tempo)}</div>`;
+
+              const actionHtml = admin
+                ? `
+                  <div class="cell-actions">
+                    ${p.status === 'dipinjam'
+                      ? `<button type="button" class="btn btn-success btn-sm" data-action="return-loan" data-id="${p.id}">${window.icon('checkCircle', 14)} Kembalikan</button>`
+                      : ''}
+                    <button type="button" class="btn btn-secondary btn-icon-sm" data-action="edit-loan" data-id="${p.id}" title="Edit Transaksi">${window.icon('edit', 15)}</button>
+                    <button type="button" class="btn btn-danger-soft btn-icon-sm" data-action="delete-loan" data-id="${p.id}" title="Hapus Transaksi">${window.icon('trash', 15)}</button>
+                  </div>
+                `
+                : `<span class="cell-sub">${p.status === 'dikembalikan' ? 'Selesai' : 'Kembalikan ke petugas'}</span>`;
 
               return `
                 <tr>
@@ -517,15 +600,7 @@
                   </td>
                   <td data-label="Status">${statusBadge}</td>
                   <td data-label="Denda">${fineHtml}</td>
-                  <td data-label="Aksi">
-                    <div class="cell-actions">
-                      ${p.status === 'dipinjam'
-                        ? `<button type="button" class="btn btn-success btn-sm" data-action="return-loan" data-id="${p.id}">${window.icon('checkCircle', 14)} Kembalikan</button>`
-                        : ''}
-                      <button type="button" class="btn btn-secondary btn-icon-sm" data-action="edit-loan" data-id="${p.id}" title="Edit Transaksi">${window.icon('edit', 15)}</button>
-                      <button type="button" class="btn btn-danger-soft btn-icon-sm" data-action="delete-loan" data-id="${p.id}" title="Hapus Transaksi">${window.icon('trash', 15)}</button>
-                    </div>
-                  </td>
+                  <td data-label="${admin ? 'Aksi' : 'Keterangan'}">${actionHtml}</td>
                 </tr>
               `;
             }).join('')}
@@ -778,22 +853,27 @@
       </div>
     `;
 
+    const admin = isAdmin();
     $('#bookDetailFooter').innerHTML = `
-      <button type="button" class="btn btn-danger-soft" id="detailDeleteBtn">${window.icon('trash', 15)} Hapus</button>
-      <button type="button" class="btn btn-secondary" id="detailEditBtn">${window.icon('edit', 15)} Edit</button>
+      ${admin ? `
+        <button type="button" class="btn btn-danger-soft" id="detailDeleteBtn">${window.icon('trash', 15)} Hapus</button>
+        <button type="button" class="btn btn-secondary" id="detailEditBtn">${window.icon('edit', 15)} Edit</button>
+      ` : ''}
       <button type="button" class="btn btn-primary" id="detailBorrowBtn" ${book.stok_tersedia <= 0 ? 'disabled' : ''}>
         ${window.icon('bookmark', 15)} Pinjam Buku Ini
       </button>
     `;
 
-    $('#detailDeleteBtn').onclick = () => {
-      closeAllModals();
-      openConfirmDelete('book', book.id, `Hapus buku "${book.judul}" dari katalog?`);
-    };
-    $('#detailEditBtn').onclick = () => {
-      closeAllModals();
-      openBookModal(book);
-    };
+    if (admin) {
+      $('#detailDeleteBtn').onclick = () => {
+        closeAllModals();
+        openConfirmDelete('book', book.id, `Hapus buku "${book.judul}" dari katalog?`);
+      };
+      $('#detailEditBtn').onclick = () => {
+        closeAllModals();
+        openBookModal(book);
+      };
+    }
     $('#detailBorrowBtn').onclick = () => {
       closeAllModals();
       openLoanModal(null, book.id);
@@ -804,9 +884,16 @@
 
   /* Loan Form Modal */
   function openLoanModal(loan = null, preselectedBookId = null) {
+    if (!state.user) {
+      showToast('Silakan masuk terlebih dahulu untuk meminjam buku.', 'info');
+      openAuthModal('login');
+      return;
+    }
+
     const form = $('#formLoan');
     form.reset();
 
+    const admin = isAdmin();
     // Populate books dropdown
     const bookSelect = $('#loanBukuId');
     bookSelect.innerHTML = state.buku.map((b) => {
@@ -816,16 +903,28 @@
       return `<option value="${b.id}" ${disabled}>${esc(label)}</option>`;
     }).join('');
 
-    // Populate members dropdown
+    // Populate members dropdown (Admin only) vs readonly info (Anggota)
     const memberSelect = $('#loanAnggotaId');
-    memberSelect.innerHTML = state.anggota.map((a) => {
-      const isCurrent = loan && loan.anggota_id === a.id;
-      const disabled = !isCurrent && a.status !== 'aktif' ? 'disabled' : '';
-      const suffix = a.status !== 'aktif' ? ' [Nonaktif]' : '';
-      return `<option value="${a.id}" ${disabled}>${esc(a.nama)} — ${esc(a.instansi)}${suffix}</option>`;
-    }).join('');
+    if (admin) {
+      $('#loanMemberSelectGroup').style.display = 'flex';
+      $('#loanMemberReadonly').style.display = 'none';
+      memberSelect.disabled = false;
+      memberSelect.required = true;
+      memberSelect.innerHTML = state.anggota.map((a) => {
+        const isCurrent = loan && loan.anggota_id === a.id;
+        const disabled = !isCurrent && a.status !== 'aktif' ? 'disabled' : '';
+        const suffix = a.status !== 'aktif' ? ' [Nonaktif]' : '';
+        return `<option value="${a.id}" ${disabled}>${esc(a.nama)} — ${esc(a.instansi)}${suffix}</option>`;
+      }).join('');
+    } else {
+      $('#loanMemberSelectGroup').style.display = 'none';
+      $('#loanMemberReadonly').style.display = 'flex';
+      memberSelect.disabled = true;
+      memberSelect.required = false;
+      $('#loanMemberInfoText').innerHTML = `Peminjam: <strong>${esc(state.user.nama)}</strong> (${esc(state.user.email)})`;
+    }
 
-    const isEdit = Boolean(loan);
+    const isEdit = Boolean(loan) && admin;
     $('#loanStatusGroup').style.display = isEdit ? 'flex' : 'none';
     $('#loanTglKembaliGroup').style.display = isEdit && loan.status === 'dikembalikan' ? 'flex' : 'none';
     $('#loanDendaGroup').style.display = isEdit ? 'flex' : 'none';
@@ -843,7 +942,7 @@
       $('#loanDenda').value = loan.denda || 0;
       $('#loanCatatan').value = loan.catatan || '';
     } else {
-      $('#modalLoanTitle').textContent = 'Catat Peminjaman Buku';
+      $('#modalLoanTitle').textContent = admin ? 'Catat Peminjaman Buku' : 'Pinjam Buku';
       $('#btnSubmitLoan').textContent = 'Simpan Peminjaman';
       $('#loanId').value = '';
       if (preselectedBookId) {
@@ -852,8 +951,10 @@
         const firstAvailable = state.buku.find((b) => b.stok_tersedia > 0);
         if (firstAvailable) bookSelect.value = firstAvailable.id;
       }
-      const firstActiveMember = state.anggota.find((a) => a.status === 'aktif');
-      if (firstActiveMember) memberSelect.value = firstActiveMember.id;
+      if (admin) {
+        const firstActiveMember = state.anggota.find((a) => a.status === 'aktif');
+        if (firstActiveMember) memberSelect.value = firstActiveMember.id;
+      }
       $('#loanTglPinjam').value = state.today;
       $('#loanTglJatuhTempo').value = addDays(state.today, 7);
       $('#loanCatatan').value = '';
@@ -943,9 +1044,91 @@
       switchTab('katalog');
     });
 
+    // Auth controls
+    $('#btnOpenLogin').addEventListener('click', () => openAuthModal('login'));
+    $$('.auth-tab').forEach((btn) => {
+      btn.addEventListener('click', () => switchAuthTab(btn.dataset.authTab));
+    });
+    $('#btnFillAdmin').addEventListener('click', () => {
+      $('#loginEmail').value = 'admin@eperpus.id';
+      $('#loginPassword').value = 'admin123';
+    });
+    $('#btnFillMember').addEventListener('click', () => {
+      $('#loginEmail').value = 'raka.pratama@kampus.ac.id';
+      $('#loginPassword').value = 'anggota123';
+    });
+    $('#formLogin').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = $('#btnSubmitLogin');
+      btn.disabled = true;
+      try {
+        const res = await apiRequest('/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: $('#loginEmail').value.trim(),
+            password: $('#loginPassword').value,
+          }),
+        });
+        closeAllModals();
+        showToast(res.message, 'success');
+        await loadBootstrap();
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $('#formRegister').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = $('#btnSubmitRegister');
+      btn.disabled = true;
+      try {
+        const res = await apiRequest('/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            nama: $('#regNama').value.trim(),
+            email: $('#regEmail').value.trim(),
+            instansi: $('#regInstansi').value.trim(),
+            telepon: $('#regTelepon').value.trim(),
+            password: $('#regPassword').value,
+          }),
+        });
+        closeAllModals();
+        showToast(res.message, 'success');
+        await loadBootstrap();
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $('#btnLogout').addEventListener('click', async () => {
+      try {
+        const res = await apiRequest('/auth/logout', { method: 'POST' });
+        showToast(res.message, 'info');
+        await loadBootstrap();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
     // Tab navigation (desktop & mobile)
     $$('.nav-tab, .mobile-nav-btn[data-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.tab;
+        if (tab === 'peminjaman' && !state.user) {
+          showToast('Silakan masuk untuk melihat daftar pinjaman.', 'info');
+          openAuthModal('login');
+          return;
+        }
+        if (tab === 'anggota' && !isAdmin()) {
+          showToast('Halaman Data Anggota khusus Admin/Pustakawan.', 'error');
+          return;
+        }
+        switchTab(tab);
+      });
     });
     $('#btnMobileQuickLoan').addEventListener('click', () => openLoanModal());
 
