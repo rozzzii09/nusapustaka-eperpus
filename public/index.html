@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NusaPustaka • E-Perpus Node.js Modern &amp; Responsif</title>
+  <meta name="description" content="Aplikasi Perpustakaan Digital (E-Perpus) modern dan responsif berbasis Node.js, Express, dan MySQL dengan CI/CD GitHub Actions.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%234f46e5'/%3E%3Cstop offset='55%25' stop-color='%237c3aed'/%3E%3Cstop offset='100%25' stop-color='%2306b6d4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M18 19h10a6 6 0 0 1 6 6v22a4 4 0 0 0-4-4H18zM46 19H36a6 6 0 0 0-6 6v22a4 4 0 0 1 4-4h12z' fill='none' stroke='%23fff' stroke-width='3.5' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/css/style.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('eperpus_theme');
+        if (saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <!-- Sticky Glassmorphic Header -->
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="#katalog" class="brand" id="brandHome">
+        <div class="brand-mark" data-icon="bookOpen" data-size="21"></div>
+        <div class="brand-text">
+          <span class="brand-name">NusaPustaka</span>
+          <span class="brand-sub"><span class="db-dot"></span>E-Perpus • Node.js + MySQL</span>
+        </div>
+      </a>
+
+      <nav class="nav-tabs" aria-label="Navigasi utama">
+        <button type="button" class="nav-tab active" data-tab="katalog">
+          <span data-icon="layers" data-size="16"></span>
+          Katalog Buku
+          <span class="nav-badge" id="badgeKatalog">0</span>
+        </button>
+        <button type="button" class="nav-tab" data-tab="peminjaman">
+          <span data-icon="arrowLeftRight" data-size="16"></span>
+          Peminjaman
+          <span class="nav-badge" id="badgePeminjaman">0</span>
+        </button>
+        <button type="button" class="nav-tab" data-tab="anggota">
+          <span data-icon="users" data-size="16"></span>
+          Data Anggota
+          <span class="nav-badge" id="badgeAnggota">0</span>
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-icon" id="btnRefresh" title="Muat ulang data" aria-label="Muat ulang data">
+          <span data-icon="refresh" data-size="18"></span>
+        </button>
+        <button type="button" class="btn btn-icon" id="btnThemeToggle" title="Ganti tema terang/gelap" aria-label="Ganti tema">
+          <span id="themeIconWrap"></span>
+        </button>
+        <button type="button" class="btn btn-primary topbar-add-btn" id="btnAddBookTop">
+          <span data-icon="plus" data-size="17"></span>
+          Tambah Buku
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-content">
+    <div class="container">
+      <!-- Hero Banner -->
+      <section class="hero" aria-label="Ringkasan E-Perpus">
+        <div class="hero-left">
+          <div class="hero-eyebrow">
+            <span data-icon="sparkles" data-size="14"></span>
+            Perpustakaan Digital Modern • Node.js Express &amp; MySQL
+          </div>
+          <h1 class="hero-title">Kelola Koleksi &amp; Sirkulasi Buku Lebih Cepat.</h1>
+          <p class="hero-subtitle">
+            Temukan katalog buku, catat peminjaman &amp; pengembalian secara instan, hitung denda keterlambatan otomatis, dan kelola data anggota dari perangkat mana saja.
+          </p>
+          <div class="hero-search-wrap">
+            <span class="hero-search-icon" data-icon="search" data-size="18"></span>
+            <input
+              type="search"
+              id="heroSearch"
+              class="hero-search"
+              placeholder="Cari judul buku, penulis, ISBN, peminjam, atau anggota..."
+              autocomplete="off"
+            >
+            <span class="hero-kbd">Ctrl K</span>
+          </div>
+        </div>
+        <div class="hero-right">
+          <div class="hero-preview-stack">
+            <div class="hero-mini-covers" aria-hidden="true">
+              <div class="hero-mini-book" style="background: var(--cover-indigo);"></div>
+              <div class="hero-mini-book" style="background: var(--cover-emerald);"></div>
+              <div class="hero-mini-book" style="background: var(--cover-rose);"></div>
+            </div>
+            <div class="hero-stack-info">
+              <strong id="heroHighlightTitle">Koleksi siap dipinjam hari ini</strong>
+              <span id="heroHighlightSub">Sinkronisasi real-time dengan database db_eperpus.</span>
+            </div>
+          </div>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-hero-light" id="btnHeroLoan">
+              <span data-icon="plus" data-size="17"></span>
+              Catat Peminjaman
+            </button>
+            <button type="button" class="btn btn-hero-glass" id="btnHeroBook">
+              <span data-icon="bookOpen" data-size="17"></span>
+              Tambah Buku
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bento Stats Cards -->
+      <section class="stats-grid" aria-label="Statistik perpustakaan">
+        <article class="stat-card">
+          <div class="stat-top">
+            <span class="stat-label">Total Koleksi</span>
+            <div class="stat-icon indigo" data-icon="bookOpen" data-size="20"></div>
+          </div>
+          <div class="stat-value-row">
+            <span class="stat-value" id="statTotalJudul">0</span>
+            <span class="stat-unit">judul</span>
+          </div>
+          <div class="stat-foot">
+            <span id="statTotalEksemplar">0 total eksemplar</span>
+          </div>
+        </article>
+
+        <article class="stat-card">
+          <div class="stat-top">
+            <span class="stat-label">Buku Tersedia</span>
+            <div class="stat-icon emerald" data-icon="checkCircle" data-size="20"></div>
+          </div>
+          <div class="stat-value-row">
+            <span class="stat-value" id="statStokTersedia">0</span>
+            <span class="stat-unit">siap dipinjam</span>
+          </div>
+          <div class="progress-track" aria-hidden="true">
+            <div class="progress-fill" id="statAvailBar" style="width: 0%;"></div>
+          </div>
+        </article>
+
+        <article class="stat-card">
+          <div class="stat-top">
+            <span class="stat-label">Sedang Dipinjam</span>
+            <div class="stat-icon amber" data-icon="clock" data-size="20"></div>
+          </div>
+          <div class="stat-value-row">
+            <span class="stat-value" id="statDipinjam">0</span>
+            <span class="stat-unit">transaksi aktif</span>
+          </div>
+          <div class="stat-foot" id="statTerlambatFoot">
+            <span>Semua tepat waktu</span>
+          </div>
+        </article>
+
+        <article class="stat-card">
+          <div class="stat-top">
+            <span class="stat-label">Anggota Aktif</span>
+            <div class="stat-icon cyan" data-icon="users" data-size="20"></div>
+          </div>
+          <div class="stat-value-row">
+            <span class="stat-value" id="statAnggotaAktif">0</span>
+            <span class="stat-unit">anggota</span>
+          </div>
+          <div class="stat-foot">
+            <span id="statTotalDenda">Total denda: Rp 0</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================================================
+           TAB 1: KATALOG BUKU
+           ================================================== -->
+      <section class="tab-panel active" id="panel-katalog" aria-label="Katalog Buku">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Katalog Buku</h2>
+            <p class="section-subtitle" id="bookResultInfo">Memuat koleksi buku...</p>
+          </div>
+          <div class="section-actions">
+            <button type="button" class="btn btn-primary" id="btnAddBookSection">
+              <span data-icon="plus" data-size="16"></span>
+              Tambah Buku Baru
+            </button>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="toolbar-row">
+            <div class="search-box">
+              <span data-icon="search" data-size="16"></span>
+              <input type="search" id="bookSearch" class="input" placeholder="Cari judul, penulis, kode, atau ISBN...">
+            </div>
+            <div class="toolbar-controls">
+              <select id="bookAvailFilter" class="select" aria-label="Filter ketersediaan">
+                <option value="all">Semua Stok</option>
+                <option value="tersedia">Tersedia</option>
+                <option value="habis">Habis Dipinjam</option>
+              </select>
+              <select id="bookSort" class="select" aria-label="Urutkan buku">
+                <option value="terbaru">Terbaru</option>
+                <option value="judul">Judul (A–Z)</option>
+                <option value="tahun">Tahun Terbaru</option>
+                <option value="stok">Stok Terbanyak</option>
+              </select>
+              <div class="view-toggle" role="group" aria-label="Tampilan katalog">
+                <button type="button" class="view-btn active" id="btnViewGrid" title="Tampilan Grid" aria-label="Tampilan Grid">
+                  <span data-icon="grid" data-size="16"></span>
+                </button>
+                <button type="button" class="view-btn" id="btnViewTable" title="Tampilan Tabel" aria-label="Tampilan Tabel">
+                  <span data-icon="list" data-size="16"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="pill-row" id="categoryPills"></div>
+        </div>
+
+        <div id="booksContainer">
+          <div class="loading-grid">
+            <div class="skeleton-card"></div>
+            <div class="skeleton-card"></div>
+            <div class="skeleton-card"></div>
+            <div class="skeleton-card"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================================================
+           TAB 2: SIRKULASI PEMINJAMAN
+           ================================================== -->
+      <section class="tab-panel" id="panel-peminjaman" aria-label="Sirkulasi Peminjaman">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Sirkulasi Peminjaman</h2>
+            <p class="section-subtitle" id="loanResultInfo">Kelola transaksi pinjam, pengembalian 1-klik, dan denda otomatis.</p>
+          </div>
+          <div class="section-actions">
+            <button type="button" class="btn btn-primary" id="btnAddLoanSection">
+              <span data-icon="plus" data-size="16"></span>
+              Catat Peminjaman
+            </button>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="toolbar-row">
+            <div class="search-box">
+              <span data-icon="search" data-size="16"></span>
+              <input type="search" id="loanSearch" class="input" placeholder="Cari kode pinjam, judul buku, atau nama anggota...">
+            </div>
+            <div class="pill-row" id="loanStatusPills">
+              <button type="button" class="filter-pill active" data-loan-status="all">Semua</button>
+              <button type="button" class="filter-pill" data-loan-status="dipinjam">Dipinjam</button>
+              <button type="button" class="filter-pill" data-loan-status="terlambat">Terlambat</button>
+              <button type="button" class="filter-pill" data-loan-status="dikembalikan">Dikembalikan</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="loansContainer"></div>
+      </section>
+
+      <!-- ==================================================
+           TAB 3: DATA ANGGOTA
+           ================================================== -->
+      <section class="tab-panel" id="panel-anggota" aria-label="Data Anggota">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Data Anggota</h2>
+            <p class="section-subtitle" id="memberResultInfo">Kelola keanggotaan pembaca dan pantau pinjaman aktif.</p>
+          </div>
+          <div class="section-actions">
+            <button type="button" class="btn btn-primary" id="btnAddMemberSection">
+              <span data-icon="plus" data-size="16"></span>
+              Tambah Anggota
+            </button>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="toolbar-row">
+            <div class="search-box">
+              <span data-icon="search" data-size="16"></span>
+              <input type="search" id="memberSearch" class="input" placeholder="Cari nama, kode anggota, email, atau prodi...">
+            </div>
+            <div class="pill-row" id="memberStatusPills">
+              <button type="button" class="filter-pill active" data-member-status="all">Semua</button>
+              <button type="button" class="filter-pill" data-member-status="aktif">Aktif</button>
+              <button type="button" class="filter-pill" data-member-status="nonaktif">Nonaktif</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="membersContainer"></div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span><strong>NusaPustaka • E-Perpus</strong> — Sistem Informasi Perpustakaan Digital Responsif.</span>
+      <span style="display: inline-flex; align-items: center; gap: 6px;">
+        <span data-icon="database" data-size="14"></span>
+        Runtime: Node.js + Express • Database: MySQL (<code>db_eperpus</code>) • Denda Rp 1.000/hari
+      </span>
+    </div>
+  </footer>
+
+  <!-- Mobile Bottom Navigation Bar -->
+  <nav class="mobile-nav" aria-label="Navigasi seluler">
+    <button type="button" class="mobile-nav-btn active" data-tab="katalog">
+      <span data-icon="bookOpen" data-size="19"></span>
+      <span>Katalog</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-tab="peminjaman">
+      <span data-icon="arrowLeftRight" data-size="19"></span>
+      <span>Pinjam</span>
+      <span class="mobile-nav-dot" id="mobileLoanBadge" style="display: none;">0</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-tab="anggota">
+      <span data-icon="users" data-size="19"></span>
+      <span>Anggota</span>
+    </button>
+    <button type="button" class="mobile-nav-btn cta" id="btnMobileQuickLoan">
+      <span data-icon="plus" data-size="20"></span>
+      <span>+ Pinjam</span>
+    </button>
+  </nav>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <!-- ======================================================
+       MODAL 1: Form Tambah / Edit Buku
+       ====================================================== -->
+  <div class="modal-backdrop" id="modalBookForm" role="dialog" aria-modal="true" aria-labelledby="modalBookTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 class="modal-title" id="modalBookTitle">Tambah Buku Baru</h3>
+        <button type="button" class="btn btn-ghost btn-icon-sm" data-close-modal aria-label="Tutup">
+          <span data-icon="close" data-size="18"></span>
+        </button>
+      </div>
+      <form id="formBook" enctype="multipart/form-data">
+        <div class="modal-body">
+          <input type="hidden" name="id" id="bookId">
+          <input type="hidden" name="warna_sampul" id="bookColor" value="indigo">
+          <input type="hidden" name="remove_cover" id="bookRemoveCover" value="0">
+
+          <div class="book-form-layout">
+            <div class="cover-preview-panel">
+              <div class="book-cover-3d size-md theme-indigo" id="coverPreviewBox">
+                <span class="cover-cat" id="previewCat">Teknologi</span>
+                <span class="cover-title" id="previewTitle">Judul Buku</span>
+                <span class="cover-author" id="previewAuthor">Nama Penulis</span>
+              </div>
+              <div class="swatch-row" aria-label="Pilih warna tema sampul">
+                <button type="button" class="swatch-btn active" data-color="indigo" title="Indigo"></button>
+                <button type="button" class="swatch-btn" data-color="emerald" title="Emerald"></button>
+                <button type="button" class="swatch-btn" data-color="amber" title="Amber"></button>
+                <button type="button" class="swatch-btn" data-color="rose" title="Rose"></button>
+                <button type="button" class="swatch-btn" data-color="cyan" title="Cyan"></button>
+                <button type="button" class="swatch-btn" data-color="violet" title="Violet"></button>
+              </div>
+              <label class="upload-label">
+                <span data-icon="upload" data-size="14"></span>
+                <span>Upload Sampul</span>
+                <input type="file" name="sampul_file" id="bookCoverFile" accept="image/jpeg,image/png,image/webp" class="sr-only">
+              </label>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnRemoveCover" style="display: none;">Hapus Gambar</button>
+              <span class="form-hint" style="text-align: center;">Opsional • Maks 3 MB</span>
+            </div>
+
+            <div class="form-grid">
+              <div class="form-group full">
+                <label class="form-label" for="bookJudul">Judul Buku <span class="req">*</span></label>
+                <input type="text" class="input" id="bookJudul" name="judul" required placeholder="Contoh: Cloud Computing &amp; CI/CD">
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="bookPenulis">Penulis <span class="req">*</span></label>
+                <input type="text" class="input" id="bookPenulis" name="penulis" required placeholder="Nama penulis">
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="bookPenerbit">Penerbit</label>
+                <input type="text" class="input" id="bookPenerbit" name="penerbit" placeholder="Nama penerbit">
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="bookKategori">Kategori <span class="req">*</span></label>
+                <select class="select" id="bookKategori" name="kategori" required></select>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="bookTahun">Tahun Terbit <span class="req">*</span></label>
+                <input type="number" class="input" id="bookTahun" name="tahun_terbit" required min="1800" max="2100" value="2026">
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="bookStok">Stok Total <span class="req">*</span></label>
+                <input type="number" class="input" id="bookStok" name="stok_total" required min="1" value="3">
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="bookRak">Lokasi Rak</label>
+                <input type="text" class="input" id="bookRak" name="lokasi_rak" placeholder="Rak A-01" value="Rak A-01">
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="bookKode">Kode Buku</label>
+                <input type="text" class="input" id="bookKode" name="kode_buku" placeholder="Otomatis jika kosong">
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="bookIsbn">ISBN</label>
+                <input type="text" class="input" id="bookIsbn" name="isbn" placeholder="978-xxx-xxx-xxx-x">
+              </div>
+
+              <div class="form-group full">
+                <label class="form-label" for="bookSampulUrl">URL Gambar Sampul (Opsional)</label>
+                <input type="text" class="input" id="bookSampulUrl" name="sampul_url" placeholder="https://contoh.com/cover.jpg">
+              </div>
+
+              <div class="form-group full">
+                <label class="form-label" for="bookDeskripsi">Sinopsis / Deskripsi</label>
+                <textarea class="textarea" id="bookDeskripsi" name="deskripsi" placeholder="Ringkasan singkat mengenai isi buku..."></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal>Batal</button>
+          <button type="submit" class="btn btn-primary" id="btnSubmitBook">Simpan Buku</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ======================================================
+       MODAL 2: Detail Buku
+       ====================================================== -->
+  <div class="modal-backdrop" id="modalBookDetail" role="dialog" aria-modal="true" aria-labelledby="detailModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 class="modal-title" id="detailModalTitle">Detail Buku</h3>
+        <button type="button" class="btn btn-ghost btn-icon-sm" data-close-modal aria-label="Tutup">
+          <span data-icon="close" data-size="18"></span>
+        </button>
+      </div>
+      <div class="modal-body" id="bookDetailBody"></div>
+      <div class="modal-footer" id="bookDetailFooter"></div>
+    </div>
+  </div>
+
+  <!-- ======================================================
+       MODAL 3: Form Tambah / Edit Peminjaman
+       ====================================================== -->
+  <div class="modal-backdrop" id="modalLoanForm" role="dialog" aria-modal="true" aria-labelledby="modalLoanTitle">
+    <div class="modal modal-md">
+      <div class="modal-header">
+        <h3 class="modal-title" id="modalLoanTitle">Catat Peminjaman Buku</h3>
+        <button type="button" class="btn btn-ghost btn-icon-sm" data-close-modal aria-label="Tutup">
+          <span data-icon="close" data-size="18"></span>
+        </button>
+      </div>
+      <form id="formLoan">
+        <div class="modal-body">
+          <input type="hidden" id="loanId" name="id">
+          <div class="form-grid">
+            <div class="form-group full">
+              <label class="form-label" for="loanBukuId">Pilih Buku <span class="req">*</span></label>
+              <select class="select" id="loanBukuId" name="buku_id" required></select>
+            </div>
+            <div class="form-group full">
+              <label class="form-label" for="loanAnggotaId">Pilih Anggota <span class="req">*</span></label>
+              <select class="select" id="loanAnggotaId" name="anggota_id" required></select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="loanTglPinjam">Tanggal Pinjam <span class="req">*</span></label>
+              <input type="date" class="input" id="loanTglPinjam" name="tanggal_pinjam" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="loanTglJatuhTempo">Jatuh Tempo <span class="req">*</span></label>
+              <input type="date" class="input" id="loanTglJatuhTempo" name="tanggal_jatuh_tempo" required>
+            </div>
+            <div class="form-group" id="loanStatusGroup" style="display: none;">
+              <label class="form-label" for="loanStatus">Status Transaksi</label>
+              <select class="select" id="loanStatus" name="status">
+                <option value="dipinjam">Dipinjam</option>
+                <option value="dikembalikan">Dikembalikan</option>
+              </select>
+            </div>
+            <div class="form-group" id="loanTglKembaliGroup" style="display: none;">
+              <label class="form-label" for="loanTglKembali">Tanggal Kembali</label>
+              <input type="date" class="input" id="loanTglKembali" name="tanggal_kembali">
+            </div>
+            <div class="form-group full" id="loanDendaGroup" style="display: none;">
+              <label class="form-label" for="loanDenda">Denda (Rp)</label>
+              <input type="number" class="input" id="loanDenda" name="denda" min="0" value="0">
+            </div>
+            <div class="form-group full">
+              <label class="form-label" for="loanCatatan">Catatan</label>
+              <textarea class="textarea" id="loanCatatan" name="catatan" rows="2" placeholder="Opsional: keperluan peminjaman atau kondisi buku..."></textarea>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal>Batal</button>
+          <button type="submit" class="btn btn-primary" id="btnSubmitLoan">Simpan Peminjaman</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ======================================================
+       MODAL 4: Pengembalian Buku 1-Klik
+       ====================================================== -->
+  <div class="modal-backdrop" id="modalReturnLoan" role="dialog" aria-modal="true" aria-labelledby="modalReturnTitle">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3 class="modal-title" id="modalReturnTitle">Konfirmasi Pengembalian</h3>
+        <button type="button" class="btn btn-ghost btn-icon-sm" data-close-modal aria-label="Tutup">
+          <span data-icon="close" data-size="18"></span>
+        </button>
+      </div>
+      <form id="formReturn">
+        <div class="modal-body">
+          <input type="hidden" id="returnLoanId">
+          <div class="callout" id="returnSummary"></div>
+          <div class="form-group">
+            <label class="form-label" for="returnDate">Tanggal Kembali <span class="req">*</span></label>
+            <input type="date" class="input" id="returnDate" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="returnFine">Denda Keterlambatan (Rp)</label>
+            <input type="number" class="input" id="returnFine" min="0" value="0">
+            <span class="form-hint" id="returnFineHint">Tarif otomatis Rp 1.000 per hari keterlambatan.</span>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="returnNote">Catatan Pengembalian</label>
+            <textarea class="textarea" id="returnNote" rows="2" placeholder="Kondisi buku saat dikembalikan..."></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal>Batal</button>
+          <button type="submit" class="btn btn-primary" id="btnConfirmReturn">
+            <span data-icon="checkCircle" data-size="16"></span>
+            Proses Pengembalian
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ======================================================
+       MODAL 5: Form Tambah / Edit Anggota
+       ====================================================== -->
+  <div class="modal-backdrop" id="modalMemberForm" role="dialog" aria-modal="true" aria-labelledby="modalMemberTitle">
+    <div class="modal modal-md">
+      <div class="modal-header">
+        <h3 class="modal-title" id="modalMemberTitle">Tambah Anggota Baru</h3>
+        <button type="button" class="btn btn-ghost btn-icon-sm" data-close-modal aria-label="Tutup">
+          <span data-icon="close" data-size="18"></span>
+        </button>
+      </div>
+      <form id="formMember">
+        <div class="modal-body">
+          <input type="hidden" id="memberId" name="id">
+          <div class="form-grid">
+            <div class="form-group full">
+              <label class="form-label" for="memberNama">Nama Lengkap <span class="req">*</span></label>
+              <input type="text" class="input" id="memberNama" name="nama" required placeholder="Nama lengkap anggota">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="memberEmail">Email <span class="req">*</span></label>
+              <input type="email" class="input" id="memberEmail" name="email" required placeholder="nama@kampus.ac.id">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="memberTelepon">No. Telepon / WhatsApp</label>
+              <input type="text" class="input" id="memberTelepon" name="telepon" placeholder="08xx-xxxx-xxxx">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="memberInstansi">Program Studi / Instansi <span class="req">*</span></label>
+              <input type="text" class="input" id="memberInstansi" name="instansi" required placeholder="Teknik Informatika">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="memberStatus">Status Anggota</label>
+              <select class="select" id="memberStatus" name="status">
+                <option value="aktif">Aktif</option>
+                <option value="nonaktif">Nonaktif</option>
+              </select>
+            </div>
+            <div class="form-group full">
+              <label class="form-label" for="memberKode">Kode Anggota</label>
+              <input type="text" class="input" id="memberKode" name="kode_anggota" placeholder="Otomatis jika dikosongkan">
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal>Batal</button>
+          <button type="submit" class="btn btn-primary" id="btnSubmitMember">Simpan Anggota</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ======================================================
+       MODAL 6: Konfirmasi Hapus
+       ====================================================== -->
+  <div class="modal-backdrop" id="modalConfirmDelete" role="dialog" aria-modal="true" aria-labelledby="confirmDeleteTitle">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3 class="modal-title" id="confirmDeleteTitle">Konfirmasi Hapus</h3>
+        <button type="button" class="btn btn-ghost btn-icon-sm" data-close-modal aria-label="Tutup">
+          <span data-icon="close" data-size="18"></span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="callout warning" id="confirmDeleteMessage">Apakah Anda yakin ingin menghapus data ini?</div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal>Batal</button>
+        <button type="button" class="btn btn-danger" id="btnExecuteDelete">
+          <span data-icon="trash" data-size="16"></span>
+          Ya, Hapus
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Environment variables & secrets (JANGAN DI-COMMIT!)
+.env
+.env.local
+.env.*.local
+.vercel
+
+# Runtime & logs
+tmp/
+*.log
+npm-debug.log*
+
+# Uploaded book covers (simpan struktur foldernya saja)
+public/uploads/covers/*
+!public/uploads/covers/.gitkeep
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+
+.vercel
+.env*
+!.env.example

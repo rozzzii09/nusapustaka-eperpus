@@ -1,0 +1,777 @@
+'use strict';
+
+const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const multer = require('multer');
+const db = require('../config/database');
+
+const router = express.Router();
+
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const DENDA_PER_HARI = Number(process.env.DENDA_PER_HARI || 1000);
+const ALLOWED_COVER_THEMES = ['indigo', 'emerald', 'amber', 'rose', 'cyan', 'violet'];
+const DEFAULT_CATEGORIES = [
+  'Teknologi & Pemrograman',
+  'Fiksi & Sastra',
+  'Bisnis & Ekonomi',
+  'Sejarah & Filsafat',
+  'Desain & Kreatif',
+  'Sains & Matematika',
+];
+
+const UPLOAD_DIR = path.join(__dirname, '..', 'public', 'uploads', 'covers');
+if (!IS_VERCEL && !fs.existsSync(UPLOAD_DIR)) {
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+}
+
+const MIME_EXT = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+
+const storage = IS_VERCEL
+  ? multer.memoryStorage()
+  : multer.diskStorage({
+      destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
+      filename: (_req, file, cb) => {
+        const ext = MIME_EXT[file.mimetype] || 'jpg';
+        const rnd = crypto.randomBytes(4).toString('hex');
+        cb(null, `cover_${Date.now()}_${rnd}.${ext}`);
+      },
+    });
+
+const upload = multer({
+  storage,
+  limits: { fileSize: (IS_VERCEL ? 2 : 3) * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (!MIME_EXT[file.mimetype]) {
+      return cb(new Error('Format sampul harus berupa JPG, PNG, atau WebP.'));
+    }
+    cb(null, true);
+  },
+});
+
+/* -------------------- Helpers -------------------- */
+function sendJson(res, success, message, data = null, status = 200) {
+  return res.status(status).json({ success, message, data });
+}
+
+function isValidDate(str) {
+  if (!str || !/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
+  const [y, m, d] = str.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+function daysBetween(earlierDate, laterDate) {
+  if (!earlierDate || !laterDate) return 0;
+  const [y1, m1, d1] = earlierDate.split('-').map(Number);
+  const [y2, m2, d2] = laterDate.split('-').map(Number);
+  const t1 = Date.UTC(y1, m1 - 1, d1);
+  const t2 = Date.UTC(y2, m2 - 1, d2);
+  return Math.floor((t2 - t1) / 86400000);
+}
+
+function deleteLocalCover(url) {
+  if (IS_VERCEL || !url || !url.startsWith('uploads/covers/')) return;
+  const fullPath = path.join(UPLOAD_DIR, path.basename(url));
+  if (fs.existsSync(fullPath)) {
+    try {
+      fs.unlinkSync(fullPath);
+    } catch (_) {
+      // Abaikan jika file sudah terhapus
+    }
+  }
+}
+
+function resolveCoverUrl(file, existingUrl = '', removeCover = false, urlInput = '') {
+  if (file) {
+    deleteLocalCover(existingUrl);
+    if (IS_VERCEL && file.buffer) {
+      return `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
+    }
+    return `uploads/covers/${file.filename}`;
+  }
+  if (removeCover) {
+    deleteLocalCover(existingUrl);
+    return '';
+  }
+  const trimmed = String(urlInput || '').trim();
+  if (trimmed !== '') {
+    const isHttp = /^https?:\/\//i.test(trimmed);
+    const isLocal = trimmed.startsWith('uploads/covers/');
+    const isDataImg = /^data:image\/(jpeg|png|webp);base64,/i.test(trimmed);
+    if (!isHttp && !isLocal && !isDataImg) {
+      throw new Error('URL sampul harus diawali http:// atau https://.');
+    }
+    if (trimmed !== existingUrl) {
+      deleteLocalCover(existingUrl);
+    }
+    return trimmed;
+  }
+  return existingUrl;
+}
+
+async function generateCode(executor, table, column, prefix) {
+  const allowedTables = ['buku', 'anggota', 'peminjaman'];
+  const allowedColumns = ['kode_buku', 'kode_anggota', 'kode_pinjam'];
+  if (!allowedTables.includes(table) || !allowedColumns.includes(column)) {
+    throw new Error('Konfigurasi kode otomatis tidak valid.');
+  }
+  const [rows] = await executor.execute(
+    `SELECT ${column} AS code FROM ${table} WHERE ${column} LIKE ?`,
+    [`${prefix}%`]
+  );
+  let maxNum = 0;
+  for (const row of rows) {
+    const match = String(row.code || '').match(/(\d+)$/);
+    if (match) {
+      const n = Number(match[1]);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return `${prefix}${String(maxNum + 1).padStart(3, '0')}`;
+}
+
+/* ==========================================================
+   HEALTH CHECK (untuk monitoring Cloud Computing)
+   ========================================================== */
+router.get('/health', async (_req, res) => {
+  try {
+    await db.query('SELECT 1');
+    return res.json({
+      success: true,
+      status: 'ok',
+      runtime: `Node.js ${process.version}`,
+      database: 'connected',
+      db_driver: db.getDriverName(),
+      db_name: db.getDbLabel(),
+      uptime_seconds: Math.floor(process.uptime()),
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      status: 'error',
+      database: 'disconnected',
+      message: err.message,
+    });
+  }
+});
+
+/* ==========================================================
+   BOOTSTRAP (semua data + statistik ringkas)
+   ========================================================== */
+router.get('/bootstrap', async (_req, res, next) => {
+  try {
+    const [bukuRows] = await db.query(`
+      SELECT
+        b.*,
+        (SELECT COUNT(*) FROM peminjaman p WHERE p.buku_id = b.id AND p.status = 'dipinjam') AS sedang_dipinjam
+      FROM buku b
+      ORDER BY b.id DESC
+    `);
+
+    const [anggotaRows] = await db.query(`
+      SELECT
+        a.*,
+        (SELECT COUNT(*) FROM peminjaman p WHERE p.anggota_id = a.id AND p.status = 'dipinjam') AS pinjaman_aktif
+      FROM anggota a
+      ORDER BY a.id DESC
+    `);
+
+    const [rawLoans] = await db.query(`
+      SELECT
+        p.*,
+        b.judul AS buku_judul,
+        b.kode_buku AS buku_kode,
+        b.penulis AS buku_penulis,
+        b.warna_sampul AS buku_warna,
+        b.sampul_url AS buku_sampul,
+        a.nama AS anggota_nama,
+        a.kode_anggota AS anggota_kode,
+        a.instansi AS anggota_instansi
+      FROM peminjaman p
+      INNER JOIN buku b ON b.id = p.buku_id
+      INNER JOIN anggota a ON a.id = p.anggota_id
+      ORDER BY CASE WHEN p.status = 'dipinjam' THEN 0 ELSE 1 END, p.tanggal_jatuh_tempo ASC, p.id DESC
+    `);
+
+    const today = db.todayWIB();
+    let dipinjamAktif = 0;
+    let terlambatAktif = 0;
+    let totalDenda = 0;
+
+    const peminjaman = rawLoans.map((row) => {
+      const denda = Number(row.denda || 0);
+      let hariTerlambat = 0;
+      let estimasiDenda = denda;
+
+      if (row.status === 'dipinjam') {
+        dipinjamAktif++;
+        hariTerlambat = Math.max(0, daysBetween(row.tanggal_jatuh_tempo, today));
+        estimasiDenda = hariTerlambat * DENDA_PER_HARI;
+        if (hariTerlambat > 0) terlambatAktif++;
+      } else {
+        hariTerlambat = row.tanggal_kembali
+          ? Math.max(0, daysBetween(row.tanggal_jatuh_tempo, row.tanggal_kembali))
+          : 0;
+        totalDenda += denda;
+      }
+
+      return {
+        ...row,
+        id: Number(row.id),
+        buku_id: Number(row.buku_id),
+        anggota_id: Number(row.anggota_id),
+        denda,
+        hari_terlambat: hariTerlambat,
+        estimasi_denda: estimasiDenda,
+      };
+    });
+
+    let totalEksemplar = 0;
+    let stokTersedia = 0;
+    const buku = bukuRows.map((b) => {
+      const stokTotal = Number(b.stok_total || 0);
+      const stokAvail = Number(b.stok_tersedia || 0);
+      totalEksemplar += stokTotal;
+      stokTersedia += stokAvail;
+      return {
+        ...b,
+        id: Number(b.id),
+        tahun_terbit: Number(b.tahun_terbit),
+        stok_total: stokTotal,
+        stok_tersedia: stokAvail,
+        sedang_dipinjam: Number(b.sedang_dipinjam || 0),
+      };
+    });
+
+    let anggotaAktif = 0;
+    const anggota = anggotaRows.map((a) => {
+      if (a.status === 'aktif') anggotaAktif++;
+      return {
+        ...a,
+        id: Number(a.id),
+        pinjaman_aktif: Number(a.pinjaman_aktif || 0),
+      };
+    });
+
+    return sendJson(res, true, 'Data perpustakaan berhasil dimuat.', {
+      today,
+      denda_per_hari: DENDA_PER_HARI,
+      kategori_default: DEFAULT_CATEGORIES,
+      stats: {
+        total_judul: buku.length,
+        total_eksemplar: totalEksemplar,
+        stok_tersedia: stokTersedia,
+        dipinjam_aktif: dipinjamAktif,
+        terlambat_aktif: terlambatAktif,
+        anggota_aktif: anggotaAktif,
+        total_anggota: anggota.length,
+        total_denda: totalDenda,
+      },
+      buku,
+      anggota,
+      peminjaman,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/* ==========================================================
+   CRUD BUKU
+   ========================================================== */
+router.post('/buku', upload.single('sampul_file'), async (req, res, next) => {
+  try {
+    const b = req.body || {};
+    const judul = String(b.judul || '').trim();
+    const penulis = String(b.penulis || '').trim();
+    const penerbit = String(b.penerbit || '').trim();
+    const kategori = String(b.kategori || '').trim();
+    const isbn = String(b.isbn || '').trim();
+    const lokasiRak = String(b.lokasi_rak || '').trim() || 'Rak A-01';
+    const deskripsi = String(b.deskripsi || '').trim();
+    const tahunTerbit = Number(b.tahun_terbit || new Date().getFullYear());
+    const stokTotal = Number(b.stok_total || 1);
+    const warnaSampul = ALLOWED_COVER_THEMES.includes(b.warna_sampul) ? b.warna_sampul : 'indigo';
+
+    if (!judul || !penulis || !kategori) {
+      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+      return sendJson(res, false, 'Judul, penulis, dan kategori wajib diisi.', null, 400);
+    }
+    if (!Number.isInteger(tahunTerbit) || tahunTerbit < 1800 || tahunTerbit > 2100) {
+      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+      return sendJson(res, false, 'Tahun terbit harus di antara 1800 hingga 2100.', null, 400);
+    }
+    if (!Number.isInteger(stokTotal) || stokTotal < 1) {
+      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+      return sendJson(res, false, 'Stok total minimal 1 eksemplar.', null, 400);
+    }
+
+    let kodeBuku = String(b.kode_buku || '').trim();
+    const yearNow = db.todayWIB().slice(0, 4);
+    if (!kodeBuku) {
+      kodeBuku = await generateCode(db, 'buku', 'kode_buku', `BK-${yearNow}-`);
+    } else {
+      const [dup] = await db.execute('SELECT id FROM buku WHERE kode_buku = ?', [kodeBuku]);
+      if (dup.length > 0) {
+        if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+        return sendJson(res, false, `Kode buku '${kodeBuku}' sudah digunakan.`, null, 400);
+      }
+    }
+
+    let sampulUrl;
+    try {
+      sampulUrl = resolveCoverUrl(req.file, '', false, b.sampul_url);
+    } catch (e) {
+      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+      return sendJson(res, false, e.message, null, 400);
+    }
+
+    const [result] = await db.execute(
+      `INSERT INTO buku (kode_buku, judul, penulis, penerbit, tahun_terbit, isbn, kategori, stok_total, stok_tersedia, lokasi_rak, deskripsi, warna_sampul, sampul_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [kodeBuku, judul, penulis, penerbit, tahunTerbit, isbn, kategori, stokTotal, stokTotal, lokasiRak, deskripsi, warnaSampul, sampulUrl]
+    );
+
+    return sendJson(res, true, `Buku "${judul}" berhasil ditambahkan.`, { id: Number(result.insertId) }, 201);
+  } catch (err) {
+    if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+    next(err);
+  }
+});
+
+router.put('/buku/:id', upload.single('sampul_file'), async (req, res, next) => {
+  try {
+    const id = Number(req.params.id || 0);
+    if (id <= 0) {
+      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+      return sendJson(res, false, 'ID buku tidak valid.', null, 400);
+    }
+
+    const [rows] = await db.execute('SELECT * FROM buku WHERE id = ?', [id]);
+    if (rows.length === 0) {
+      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+      return sendJson(res, false, 'Data buku tidak ditemukan.', null, 404);
+    }
+    const existing = rows[0];
+    const b = req.body || {};
+
+    const judul = String(b.judul || '').trim();
+    const penulis = String(b.penulis || '').trim();
+    const penerbit = String(b.penerbit || '').trim();
+    const kategori = String(b.kategori || '').trim();
+    const isbn = String(b.isbn || '').trim();
+    const lokasiRak = String(b.lokasi_rak || '').trim() || 'Rak A-01';
+    const deskripsi = String(b.deskripsi || '').trim();
+    const tahunTerbit = Number(b.tahun_terbit || existing.tahun_terbit);
+    const stokTotal = Number(b.stok_total || existing.stok_total);
+    const warnaSampul = ALLOWED_COVER_THEMES.includes(b.warna_sampul) ? b.warna_sampul : existing.warna_sampul;
+
+    if (!judul || !penulis || !kategori) {
+      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+      return sendJson(res, false, 'Judul, penulis, dan kategori wajib diisi.', null, 400);
+    }
+    if (!Number.isInteger(tahunTerbit) || tahunTerbit < 1800 || tahunTerbit > 2100) {
+      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+      return sendJson(res, false, 'Tahun terbit harus di antara 1800 hingga 2100.', null, 400);
+    }
+
+    const [activeRows] = await db.execute(
+      "SELECT COUNT(*) AS cnt FROM peminjaman WHERE buku_id = ? AND status = 'dipinjam'",
+      [id]
+    );
+    const activeLoans = Number(activeRows[0].cnt || 0);
+    if (!Number.isInteger(stokTotal) || stokTotal < activeLoans) {
+      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+      return sendJson(
+        res,
+        false,
+        `Stok total tidak boleh lebih kecil dari jumlah buku yang sedang dipinjam (${activeLoans} eksemplar).`,
+        null,
+        400
+      );
+    }
+    if (stokTotal < 1) {
+      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+      return sendJson(res, false, 'Stok total minimal 1 eksemplar.', null, 400);
+    }
+
+    const kodeBuku = String(b.kode_buku || '').trim() || existing.kode_buku;
+    const [dup] = await db.execute('SELECT id FROM buku WHERE kode_buku = ? AND id != ?', [kodeBuku, id]);
+    if (dup.length > 0) {
+      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+      return sendJson(res, false, `Kode buku '${kodeBuku}' sudah digunakan buku lain.`, null, 400);
+    }
+
+    const removeCover = b.remove_cover === '1' || b.remove_cover === true;
+    let sampulUrl;
+    try {
+      sampulUrl = resolveCoverUrl(req.file, existing.sampul_url || '', removeCover, b.sampul_url);
+    } catch (e) {
+      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+      return sendJson(res, false, e.message, null, 400);
+    }
+
+    await db.execute(
+      `UPDATE buku
+       SET kode_buku = ?, judul = ?, penulis = ?, penerbit = ?, tahun_terbit = ?, isbn = ?,
+           kategori = ?, stok_total = ?, lokasi_rak = ?, deskripsi = ?, warna_sampul = ?, sampul_url = ?
+       WHERE id = ?`,
+      [kodeBuku, judul, penulis, penerbit, tahunTerbit, isbn, kategori, stokTotal, lokasiRak, deskripsi, warnaSampul, sampulUrl, id]
+    );
+
+    await db.syncBookStock(db, id);
+    return sendJson(res, true, `Data buku "${judul}" berhasil diperbarui.`, { id });
+  } catch (err) {
+    if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+    next(err);
+  }
+});
+
+router.delete('/buku/:id', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id || 0);
+    if (id <= 0) return sendJson(res, false, 'ID buku tidak valid.', null, 400);
+
+    const [rows] = await db.execute('SELECT judul, sampul_url FROM buku WHERE id = ?', [id]);
+    if (rows.length === 0) return sendJson(res, false, 'Data buku tidak ditemukan.', null, 404);
+
+    const [activeRows] = await db.execute(
+      "SELECT COUNT(*) AS cnt FROM peminjaman WHERE buku_id = ? AND status = 'dipinjam'",
+      [id]
+    );
+    if (Number(activeRows[0].cnt || 0) > 0) {
+      return sendJson(
+        res,
+        false,
+        'Buku tidak dapat dihapus karena sedang dipinjam. Proses pengembalian terlebih dahulu.',
+        null,
+        400
+      );
+    }
+
+    deleteLocalCover(rows[0].sampul_url || '');
+    await db.execute('DELETE FROM buku WHERE id = ?', [id]);
+    return sendJson(res, true, `Buku "${rows[0].judul}" berhasil dihapus.`);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/* ==========================================================
+   CRUD ANGGOTA
+   ========================================================== */
+router.post('/anggota', async (req, res, next) => {
+  try {
+    const b = req.body || {};
+    const nama = String(b.nama || '').trim();
+    const email = String(b.email || '').trim();
+    const telepon = String(b.telepon || '').trim();
+    const instansi = String(b.instansi || '').trim();
+    const status = b.status === 'nonaktif' ? 'nonaktif' : 'aktif';
+
+    if (!nama || !email || !instansi) {
+      return sendJson(res, false, 'Nama, email, dan program studi/instansi wajib diisi.', null, 400);
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return sendJson(res, false, 'Format alamat email tidak valid.', null, 400);
+    }
+
+    let kodeAnggota = String(b.kode_anggota || '').trim();
+    const yearNow = db.todayWIB().slice(0, 4);
+    if (!kodeAnggota) {
+      kodeAnggota = await generateCode(db, 'anggota', 'kode_anggota', `AGT-${yearNow}-`);
+    } else {
+      const [dup] = await db.execute('SELECT id FROM anggota WHERE kode_anggota = ?', [kodeAnggota]);
+      if (dup.length > 0) {
+        return sendJson(res, false, `Kode anggota '${kodeAnggota}' sudah digunakan.`, null, 400);
+      }
+    }
+
+    const [result] = await db.execute(
+      `INSERT INTO anggota (kode_anggota, nama, email, telepon, instansi, status)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [kodeAnggota, nama, email, telepon, instansi, status]
+    );
+
+    return sendJson(res, true, `Anggota "${nama}" berhasil ditambahkan.`, { id: Number(result.insertId) }, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/anggota/:id', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id || 0);
+    if (id <= 0) return sendJson(res, false, 'ID anggota tidak valid.', null, 400);
+
+    const [rows] = await db.execute('SELECT * FROM anggota WHERE id = ?', [id]);
+    if (rows.length === 0) return sendJson(res, false, 'Data anggota tidak ditemukan.', null, 404);
+    const existing = rows[0];
+
+    const b = req.body || {};
+    const nama = String(b.nama || '').trim();
+    const email = String(b.email || '').trim();
+    const telepon = String(b.telepon || '').trim();
+    const instansi = String(b.instansi || '').trim();
+    const status = b.status === 'nonaktif' ? 'nonaktif' : 'aktif';
+
+    if (!nama || !email || !instansi) {
+      return sendJson(res, false, 'Nama, email, dan program studi/instansi wajib diisi.', null, 400);
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return sendJson(res, false, 'Format alamat email tidak valid.', null, 400);
+    }
+
+    const kodeAnggota = String(b.kode_anggota || '').trim() || existing.kode_anggota;
+    const [dup] = await db.execute('SELECT id FROM anggota WHERE kode_anggota = ? AND id != ?', [kodeAnggota, id]);
+    if (dup.length > 0) {
+      return sendJson(res, false, `Kode anggota '${kodeAnggota}' sudah digunakan anggota lain.`, null, 400);
+    }
+
+    await db.execute(
+      `UPDATE anggota
+       SET kode_anggota = ?, nama = ?, email = ?, telepon = ?, instansi = ?, status = ?
+       WHERE id = ?`,
+      [kodeAnggota, nama, email, telepon, instansi, status, id]
+    );
+
+    return sendJson(res, true, `Data anggota "${nama}" berhasil diperbarui.`, { id });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/anggota/:id', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id || 0);
+    if (id <= 0) return sendJson(res, false, 'ID anggota tidak valid.', null, 400);
+
+    const [rows] = await db.execute('SELECT nama FROM anggota WHERE id = ?', [id]);
+    if (rows.length === 0) return sendJson(res, false, 'Data anggota tidak ditemukan.', null, 404);
+
+    const [activeRows] = await db.execute(
+      "SELECT COUNT(*) AS cnt FROM peminjaman WHERE anggota_id = ? AND status = 'dipinjam'",
+      [id]
+    );
+    if (Number(activeRows[0].cnt || 0) > 0) {
+      return sendJson(
+        res,
+        false,
+        'Anggota masih memiliki pinjaman aktif. Selesaikan pengembalian buku terlebih dahulu.',
+        null,
+        400
+      );
+    }
+
+    await db.execute('DELETE FROM anggota WHERE id = ?', [id]);
+    return sendJson(res, true, `Anggota "${rows[0].nama}" berhasil dihapus.`);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/* ==========================================================
+   CRUD PEMINJAMAN (+ Pengembalian 1-Klik)
+   ========================================================== */
+router.post('/peminjaman', async (req, res, next) => {
+  try {
+    const b = req.body || {};
+    const bukuId = Number(b.buku_id || 0);
+    const anggotaId = Number(b.anggota_id || 0);
+    const tglPinjam = String(b.tanggal_pinjam || db.todayWIB()).trim();
+    const tglJatuhTempo = String(b.tanggal_jatuh_tempo || '').trim();
+    const catatan = String(b.catatan || '').trim();
+
+    if (bukuId <= 0 || anggotaId <= 0) {
+      return sendJson(res, false, 'Pilih buku dan anggota terlebih dahulu.', null, 400);
+    }
+    if (!isValidDate(tglPinjam) || !isValidDate(tglJatuhTempo)) {
+      return sendJson(res, false, 'Format tanggal peminjaman tidak valid.', null, 400);
+    }
+    if (tglJatuhTempo < tglPinjam) {
+      return sendJson(res, false, 'Tanggal jatuh tempo tidak boleh sebelum tanggal pinjam.', null, 400);
+    }
+
+    const out = await db.withTransaction(async (tx) => {
+      const [members] = await tx.execute('SELECT id, nama, status FROM anggota WHERE id = ?', [anggotaId]);
+      if (members.length === 0) return { status: 404, message: 'Data anggota tidak ditemukan.' };
+      if (members[0].status !== 'aktif') {
+        return { status: 400, message: 'Anggota berstatus nonaktif dan tidak dapat meminjam buku.' };
+      }
+
+      const [books] = await tx.execute(
+        'SELECT id, judul, stok_tersedia FROM buku WHERE id = ? FOR UPDATE',
+        [bukuId]
+      );
+      if (books.length === 0) return { status: 404, message: 'Data buku tidak ditemukan.' };
+      if (Number(books[0].stok_tersedia || 0) <= 0) {
+        return { status: 400, message: 'Stok buku sedang habis dipinjam.' };
+      }
+
+      const yearNow = db.todayWIB().slice(0, 4);
+      const kodePinjam = await generateCode(tx, 'peminjaman', 'kode_pinjam', `PJM-${yearNow}-`);
+
+      const [result] = await tx.execute(
+        `INSERT INTO peminjaman (kode_pinjam, buku_id, anggota_id, tanggal_pinjam, tanggal_jatuh_tempo, status, denda, catatan)
+         VALUES (?, ?, ?, ?, ?, 'dipinjam', 0, ?)`,
+        [kodePinjam, bukuId, anggotaId, tglPinjam, tglJatuhTempo, catatan]
+      );
+
+      await db.syncBookStock(tx, bukuId);
+      return { status: 201, ok: true, id: Number(result.insertId), kode_pinjam: kodePinjam };
+    });
+
+    if (!out.ok) return sendJson(res, false, out.message, null, out.status);
+    return sendJson(res, true, `Peminjaman "${out.kode_pinjam}" berhasil dicatat.`, { id: out.id, kode_pinjam: out.kode_pinjam }, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/peminjaman/:id/return', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id || 0);
+    const b = req.body || {};
+    const tglKembali = String(b.tanggal_kembali || db.todayWIB()).trim();
+    const denda = Math.max(0, Math.round(Number(b.denda || 0)));
+    const catatan = String(b.catatan || '').trim();
+
+    if (id <= 0) return sendJson(res, false, 'ID peminjaman tidak valid.', null, 400);
+    if (!isValidDate(tglKembali)) return sendJson(res, false, 'Format tanggal kembali tidak valid.', null, 400);
+
+    const out = await db.withTransaction(async (tx) => {
+      const [rows] = await tx.execute('SELECT * FROM peminjaman WHERE id = ? FOR UPDATE', [id]);
+      if (rows.length === 0) return { status: 404, message: 'Data peminjaman tidak ditemukan.' };
+
+      const loan = rows[0];
+      const finalNote = catatan !== '' ? catatan : String(loan.catatan || '');
+
+      await tx.execute(
+        `UPDATE peminjaman
+         SET status = 'dikembalikan', tanggal_kembali = ?, denda = ?, catatan = ?
+         WHERE id = ?`,
+        [tglKembali, denda, finalNote, id]
+      );
+
+      await db.syncBookStock(tx, loan.buku_id);
+      return { ok: true, kode_pinjam: loan.kode_pinjam };
+    });
+
+    if (!out.ok) return sendJson(res, false, out.message, null, out.status);
+    return sendJson(res, true, `Buku pada transaksi ${out.kode_pinjam} berhasil dikembalikan.`);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/peminjaman/:id', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id || 0);
+    const b = req.body || {};
+    const bukuId = Number(b.buku_id || 0);
+    const anggotaId = Number(b.anggota_id || 0);
+    const tglPinjam = String(b.tanggal_pinjam || '').trim();
+    const tglJatuhTempo = String(b.tanggal_jatuh_tempo || '').trim();
+    const status = b.status === 'dikembalikan' ? 'dikembalikan' : 'dipinjam';
+    const tglKembaliRaw = String(b.tanggal_kembali || '').trim();
+    const tglKembali = status === 'dikembalikan' ? (tglKembaliRaw || db.todayWIB()) : null;
+    const denda = Math.max(0, Math.round(Number(b.denda || 0)));
+    const catatan = String(b.catatan || '').trim();
+
+    if (id <= 0 || bukuId <= 0 || anggotaId <= 0) {
+      return sendJson(res, false, 'Data peminjaman tidak lengkap.', null, 400);
+    }
+    if (!isValidDate(tglPinjam) || !isValidDate(tglJatuhTempo)) {
+      return sendJson(res, false, 'Format tanggal pinjam/jatuh tempo tidak valid.', null, 400);
+    }
+    if (tglJatuhTempo < tglPinjam) {
+      return sendJson(res, false, 'Tanggal jatuh tempo tidak boleh sebelum tanggal pinjam.', null, 400);
+    }
+    if (status === 'dikembalikan' && !isValidDate(tglKembali)) {
+      return sendJson(res, false, 'Format tanggal kembali tidak valid.', null, 400);
+    }
+
+    const out = await db.withTransaction(async (tx) => {
+      const [existingRows] = await tx.execute('SELECT * FROM peminjaman WHERE id = ? FOR UPDATE', [id]);
+      if (existingRows.length === 0) return { status: 404, message: 'Data peminjaman tidak ditemukan.' };
+
+      const existing = existingRows[0];
+      const oldBukuId = Number(existing.buku_id);
+      const needsCopy = status === 'dipinjam' && (oldBukuId !== bukuId || existing.status === 'dikembalikan');
+
+      if (needsCopy) {
+        const [books] = await tx.execute('SELECT stok_tersedia FROM buku WHERE id = ? FOR UPDATE', [bukuId]);
+        if (books.length === 0) return { status: 404, message: 'Buku tujuan tidak ditemukan.' };
+        if (Number(books[0].stok_tersedia || 0) <= 0) {
+          return { status: 400, message: 'Stok buku tujuan sedang habis dipinjam.' };
+        }
+      }
+
+      await tx.execute(
+        `UPDATE peminjaman
+         SET buku_id = ?, anggota_id = ?, tanggal_pinjam = ?, tanggal_jatuh_tempo = ?,
+             tanggal_kembali = ?, status = ?, denda = ?, catatan = ?
+         WHERE id = ?`,
+        [bukuId, anggotaId, tglPinjam, tglJatuhTempo, tglKembali, status, denda, catatan, id]
+      );
+
+      await db.syncBookStock(tx, oldBukuId);
+      if (bukuId !== oldBukuId) {
+        await db.syncBookStock(tx, bukuId);
+      }
+
+      return { ok: true };
+    });
+
+    if (!out.ok) return sendJson(res, false, out.message, null, out.status);
+    return sendJson(res, true, 'Data peminjaman berhasil diperbarui.');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/peminjaman/:id', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id || 0);
+    if (id <= 0) return sendJson(res, false, 'ID peminjaman tidak valid.', null, 400);
+
+    const out = await db.withTransaction(async (tx) => {
+      const [rows] = await tx.execute('SELECT buku_id, kode_pinjam FROM peminjaman WHERE id = ? FOR UPDATE', [id]);
+      if (rows.length === 0) return { status: 404, message: 'Data peminjaman tidak ditemukan.' };
+
+      await tx.execute('DELETE FROM peminjaman WHERE id = ?', [id]);
+      await db.syncBookStock(tx, rows[0].buku_id);
+      return { ok: true, kode_pinjam: rows[0].kode_pinjam };
+    });
+
+    if (!out.ok) return sendJson(res, false, out.message, null, out.status);
+    return sendJson(res, true, `Transaksi ${out.kode_pinjam} berhasil dihapus.`);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/* -------------------- Error Handler -------------------- */
+router.use((err, _req, res, _next) => {
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return sendJson(res, false, `Ukuran gambar sampul maksimal ${IS_VERCEL ? 2 : 3} MB.`, null, 400);
+    }
+    return sendJson(res, false, `Gagal mengunggah file: ${err.message}`, null, 400);
+  }
+  const status = err.message && err.message.startsWith('Format sampul') ? 400 : 500;
+  return sendJson(res, false, err.message || 'Terjadi kesalahan pada server.', null, status);
+});
+
+module.exports = router;
