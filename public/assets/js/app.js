@@ -35,6 +35,8 @@
     reader: {
       book: null,
       data: null,
+      pdf: null,
+      mode: 'text',
       chapterIndex: 0,
       prefs: loadReaderPrefs(),
       progress: loadReadingProgress(),
@@ -292,6 +294,25 @@
   }
 
   /* -------------------- Cover Renderer -------------------- */
+  function formatFileSize(bytes) {
+    const n = Number(bytes || 0);
+    if (n <= 0) return '';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function updatePdfChip(name = '', size = 0) {
+    const chip = $('#bookPdfChip');
+    if (name) {
+      chip.style.display = 'flex';
+      $('#bookPdfChipName').textContent = size > 0 ? `${name} (${formatFileSize(size)})` : name;
+    } else {
+      chip.style.display = 'none';
+      $('#bookPdfChipName').textContent = '';
+    }
+  }
+
   function renderCoverHtml(book, sizeClass = '') {
     const theme = THEMES.includes(book.warna_sampul) ? book.warna_sampul : 'indigo';
     const isTiny = sizeClass === 'size-xs';
@@ -551,12 +572,14 @@
           const progressChip = hasProgress
             ? `<span class="book-stage-progress">Bab ${savedIdx + 1}</span>`
             : '';
+          const pdfChip = b.has_pdf ? `<span class="book-stage-pdf">PDF</span>` : '';
           return `
             <article class="book-card">
               <div class="book-stage" data-action="detail-book" data-id="${b.id}">
                 <span class="book-stage-code">${esc(b.kode_buku)}</span>
                 <div class="book-stage-badge">${badgeHtml}</div>
                 ${progressChip}
+                ${pdfChip}
                 ${renderCoverHtml(b)}
               </div>
               <div class="book-body">
@@ -813,6 +836,10 @@
   function closeAllModals() {
     $$('.modal-backdrop.open').forEach((m) => m.classList.remove('open'));
     document.body.style.overflow = '';
+    const frame = $('#readerPdfFrame');
+    if (frame && frame.getAttribute('src')) {
+      frame.setAttribute('src', 'about:blank');
+    }
     if (state.previewObjectUrl) {
       URL.revokeObjectURL(state.previewObjectUrl);
       state.previewObjectUrl = null;
@@ -859,6 +886,9 @@
     const form = $('#formBook');
     form.reset();
     $('#bookRemoveCover').value = '0';
+    $('#bookRemovePdf').value = '0';
+    $('#bookPdfFile').value = '';
+    updatePdfChip('');
     if (state.previewObjectUrl) {
       URL.revokeObjectURL(state.previewObjectUrl);
       state.previewObjectUrl = null;
@@ -880,10 +910,15 @@
       state.editingCoverUrl = book.sampul_url || '';
       $('#bookSampulUrl').value = (book.sampul_url && /^https?:\/\//i.test(book.sampul_url)) ? book.sampul_url : '';
       $('#bookDeskripsi').value = book.deskripsi || '';
+      $('#bookPdfUrl').value = book.pdf_url || '';
+      if (book.pdf_file_name) {
+        updatePdfChip(book.pdf_file_name, book.pdf_file_size || 0);
+      }
       $('#bookKontenEbook').value = '';
       $('#bookColor').value = THEMES.includes(book.warna_sampul) ? book.warna_sampul : 'indigo';
       updateCoverPreview();
       if (book.has_custom_ebook) {
+        $('.form-collapse')?.setAttribute('open', '');
         apiRequest(`/buku/${book.id}/read`)
           .then((res) => {
             if (Number($('#bookId').value) === book.id && typeof res.data?.raw_konten === 'string') {
@@ -891,6 +926,8 @@
             }
           })
           .catch(() => {});
+      } else {
+        $('.form-collapse')?.removeAttribute('open');
       }
     } else {
       $('#modalBookTitle').textContent = 'Tambah Buku Baru';
@@ -902,7 +939,9 @@
       $('#bookColor').value = 'indigo';
       state.editingCoverUrl = '';
       $('#bookSampulUrl').value = '';
+      $('#bookPdfUrl').value = '';
       $('#bookKontenEbook').value = '';
+      $('.form-collapse')?.removeAttribute('open');
       updateCoverPreview();
     }
 
@@ -1088,12 +1127,55 @@
     renderBooks();
   }
 
+  function setReaderMode(mode) {
+    const hasPdf = Boolean(state.reader.pdf?.url);
+    const activeMode = mode === 'pdf' && hasPdf ? 'pdf' : 'text';
+    state.reader.mode = activeMode;
+
+    const isPdf = activeMode === 'pdf';
+    $('#readerModeBar').style.display = hasPdf ? 'flex' : 'none';
+    $('#btnReaderModePdf').classList.toggle('active', isPdf);
+    $('#btnReaderModeText').classList.toggle('active', !isPdf);
+
+    $('#readerPdfWrap').style.display = isPdf ? 'flex' : 'none';
+    $('#readerScroll').style.display = isPdf ? 'none' : 'block';
+    $('#readerFooter').style.display = isPdf ? 'none' : 'flex';
+    $('#btnReaderToc').style.display = isPdf ? 'none' : 'inline-flex';
+    $('#btnReaderPrefs').style.display = isPdf ? 'none' : 'inline-flex';
+
+    if (isPdf) {
+      $('#readerTocDrawer').classList.remove('open');
+      $('#readerPrefsPanel').classList.remove('open');
+      $('#readerProgressBar').style.width = '100%';
+      const frame = $('#readerPdfFrame');
+      if (frame.getAttribute('src') !== state.reader.pdf.url) {
+        frame.setAttribute('src', state.reader.pdf.url);
+      }
+      $('#readerPdfOpenLink').setAttribute('href', state.reader.pdf.url);
+      $('#readerPdfOpenLabel').textContent = state.reader.pdf.external ? 'Buka PDF Eksternal' : 'Buka / Unduh PDF';
+      $('#readerPdfName').textContent = state.reader.pdf.file_name || 'dokumen.pdf';
+      $('#readerPdfSize').textContent = state.reader.pdf.file_size > 0 ? formatFileSize(state.reader.pdf.file_size) : (state.reader.pdf.external ? 'Tautan eksternal' : '');
+      if (state.reader.book) {
+        $('#readerHeaderTitle').textContent = state.reader.book.judul;
+        $('#readerHeaderMeta').textContent = `${state.reader.book.penulis} | Mode PDF`;
+      }
+    } else if (state.reader.book && state.reader.data) {
+      renderReaderChapter();
+    }
+  }
+
   async function openBookReader(bookId) {
     applyReaderPrefs();
     $('#readerTocDrawer').classList.remove('open');
     $('#readerPrefsPanel').classList.remove('open');
     $('#btnReaderToc').classList.remove('active');
     $('#btnReaderPrefs').classList.remove('active');
+    $('#readerModeBar').style.display = 'none';
+    $('#readerPdfWrap').style.display = 'none';
+    $('#readerScroll').style.display = 'block';
+    $('#readerFooter').style.display = 'flex';
+    $('#btnReaderToc').style.display = 'inline-flex';
+    $('#btnReaderPrefs').style.display = 'inline-flex';
     $('#readerHeaderTitle').textContent = 'Membuka buku...';
     $('#readerHeaderMeta').textContent = 'Mengambil konten';
     $('#readerFooterProgress').textContent = '...';
@@ -1106,6 +1188,7 @@
       const res = await apiRequest(`/buku/${bookId}/read`);
       const book = res.data.buku;
       const readerData = res.data.reader;
+      const pdf = res.data.pdf || null;
       const savedIdx = state.reader.progress[String(book.id)];
       const safeIdx = typeof savedIdx === 'number' && savedIdx >= 0 && savedIdx < readerData.bab.length
         ? savedIdx
@@ -1113,8 +1196,13 @@
 
       state.reader.book = book;
       state.reader.data = readerData;
+      state.reader.pdf = pdf;
       state.reader.chapterIndex = safeIdx;
-      renderReaderChapter();
+      if (pdf && pdf.url) {
+        setReaderMode('pdf');
+      } else {
+        setReaderMode('text');
+      }
     } catch (err) {
       $('#readerHeaderTitle').textContent = 'Gagal memuat buku';
       $('#readerHeaderMeta').textContent = '';
@@ -1515,6 +1603,8 @@
 
     // E-Book Reader controls
     $('#btnCloseReader').addEventListener('click', closeAllModals);
+    $('#btnReaderModePdf').addEventListener('click', () => setReaderMode('pdf'));
+    $('#btnReaderModeText').addEventListener('click', () => setReaderMode('text'));
     $('#btnReaderToc').addEventListener('click', () => {
       const open = $('#readerTocDrawer').classList.toggle('open');
       $('#btnReaderToc').classList.toggle('active', open);
@@ -1591,6 +1681,7 @@
         return;
       }
       if ($('#modalReader').classList.contains('open')) {
+        if (state.reader.mode === 'pdf') return;
         if (e.key === 'ArrowLeft' && state.reader.chapterIndex > 0) {
           state.reader.chapterIndex -= 1;
           renderReaderChapter();
@@ -1633,8 +1724,8 @@
         state.previewObjectUrl = null;
       }
       if (file) {
-        if (file.size > 3 * 1024 * 1024) {
-          showToast('Ukuran gambar maksimal 3 MB.', 'error');
+        if (file.size > 2 * 1024 * 1024) {
+          showToast('Ukuran gambar sampul maksimal 2 MB.', 'error');
           e.target.value = '';
           return;
         }
@@ -1642,6 +1733,30 @@
         state.previewObjectUrl = URL.createObjectURL(file);
         updateCoverPreview(state.previewObjectUrl);
       }
+    });
+
+    $('#bookPdfFile').addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (file.size > 3 * 1024 * 1024) {
+        showToast('Ukuran PDF maksimal 3 MB. Untuk file lebih besar, pakai kolom URL PDF Eksternal.', 'error');
+        e.target.value = '';
+        return;
+      }
+      const lower = String(file.name || '').toLowerCase();
+      if (file.type !== 'application/pdf' && !lower.endsWith('.pdf')) {
+        showToast('File harus berformat PDF (.pdf).', 'error');
+        e.target.value = '';
+        return;
+      }
+      $('#bookRemovePdf').value = '0';
+      updatePdfChip(file.name, file.size);
+    });
+
+    $('#btnRemovePdf').addEventListener('click', () => {
+      $('#bookRemovePdf').value = '1';
+      $('#bookPdfFile').value = '';
+      updatePdfChip('');
     });
 
     $('#btnRemoveCover').addEventListener('click', () => {

@@ -36,27 +36,34 @@ const MIME_EXT = {
   'image/webp': 'webp',
 };
 
-const storage = IS_VERCEL
-  ? multer.memoryStorage()
-  : multer.diskStorage({
-      destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
-      filename: (_req, file, cb) => {
-        const ext = MIME_EXT[file.mimetype] || 'jpg';
-        const rnd = crypto.randomBytes(4).toString('hex');
-        cb(null, `cover_${Date.now()}_${rnd}.${ext}`);
-      },
-    });
+const MAX_PDF_BYTES = 3 * 1024 * 1024;
+const MAX_COVER_BYTES = (IS_VERCEL ? 2 : 3) * 1024 * 1024;
 
 const upload = multer({
-  storage,
-  limits: { fileSize: (IS_VERCEL ? 2 : 3) * 1024 * 1024 },
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_PDF_BYTES },
   fileFilter: (_req, file, cb) => {
-    if (!MIME_EXT[file.mimetype]) {
-      return cb(new Error('Format sampul harus berupa JPG, PNG, atau WebP.'));
+    if (file.fieldname === 'sampul_file') {
+      if (!MIME_EXT[file.mimetype]) {
+        return cb(new Error('Format sampul harus berupa JPG, PNG, atau WebP.'));
+      }
+      return cb(null, true);
     }
-    cb(null, true);
+    if (file.fieldname === 'pdf_file') {
+      const lowerName = String(file.originalname || '').toLowerCase();
+      if (file.mimetype !== 'application/pdf' && !lowerName.endsWith('.pdf')) {
+        return cb(new Error('Format isi buku harus berupa file PDF (.pdf).'));
+      }
+      return cb(null, true);
+    }
+    return cb(new Error('Field upload tidak dikenali.'));
   },
 });
+
+const uploadBookFiles = upload.fields([
+  { name: 'sampul_file', maxCount: 1 },
+  { name: 'pdf_file', maxCount: 1 },
+]);
 
 /* -------------------- Helpers -------------------- */
 function sendJson(res, success, message, data = null, status = 200) {
@@ -97,9 +104,19 @@ function deleteLocalCover(url) {
 
 function resolveCoverUrl(file, existingUrl = '', removeCover = false, urlInput = '') {
   if (file) {
+    if (file.size > MAX_COVER_BYTES) {
+      throw new Error(`Ukuran gambar sampul maksimal ${IS_VERCEL ? 2 : 3} MB.`);
+    }
     deleteLocalCover(existingUrl);
     if (IS_VERCEL && file.buffer) {
       return `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
+    }
+    if (file.buffer) {
+      const ext = MIME_EXT[file.mimetype] || 'jpg';
+      const rnd = crypto.randomBytes(4).toString('hex');
+      const filename = `cover_${Date.now()}_${rnd}.${ext}`;
+      fs.writeFileSync(path.join(UPLOAD_DIR, filename), file.buffer);
+      return `uploads/covers/${filename}`;
     }
     return `uploads/covers/${file.filename}`;
   }
@@ -121,6 +138,62 @@ function resolveCoverUrl(file, existingUrl = '', removeCover = false, urlInput =
     return trimmed;
   }
   return existingUrl;
+}
+
+function sanitizePdfFilename(name) {
+  const base = path.basename(String(name || 'dokumen.pdf')).replace(/[^\w.\- ]+/g, '_').trim();
+  if (!base) return 'dokumen.pdf';
+  return base.toLowerCase().endsWith('.pdf') ? base.slice(0, 120) : `${base.slice(0, 115)}.pdf`;
+}
+
+function validatePdfFile(file) {
+  if (!file) return;
+  if (file.size > MAX_PDF_BYTES) {
+    throw new Error('Ukuran file PDF maksimal 3 MB. Untuk file lebih besar, gunakan kolom URL PDF Eksternal.');
+  }
+  const header = file.buffer ? file.buffer.subarray(0, 5).toString('ascii') : '';
+  if (header !== '%PDF-') {
+    throw new Error('File yang diunggah bukan PDF yang valid.');
+  }
+}
+
+function resolvePdfUrl(urlInput = '') {
+  const trimmed = String(urlInput || '').trim();
+  if (!trimmed) return '';
+  if (!/^https?:\/\//i.test(trimmed)) {
+    throw new Error('URL PDF harus diawali http:// atau https://.');
+  }
+  return trimmed;
+}
+
+async function upsertBookPdf(bukuId, pdfFile) {
+  const fileName = sanitizePdfFilename(pdfFile.originalname);
+  const fileSize = pdfFile.buffer.length;
+  if (db.IS_POSTGRES) {
+    await db.getPool().query(
+      `INSERT INTO buku_pdf (buku_id, file_name, mime_type, file_size, data, updated_at)
+       VALUES ($1, $2, 'application/pdf', $3, $4, CURRENT_TIMESTAMP)
+       ON CONFLICT (buku_id) DO UPDATE
+       SET file_name = EXCLUDED.file_name,
+           mime_type = EXCLUDED.mime_type,
+           file_size = EXCLUDED.file_size,
+           data = EXCLUDED.data,
+           updated_at = CURRENT_TIMESTAMP`,
+      [bukuId, fileName, fileSize, pdfFile.buffer]
+    );
+  } else {
+    await db.getPool().execute(
+      `INSERT INTO buku_pdf (buku_id, file_name, mime_type, file_size, data)
+       VALUES (?, ?, 'application/pdf', ?, ?)
+       ON DUPLICATE KEY UPDATE
+         file_name = VALUES(file_name),
+         mime_type = VALUES(mime_type),
+         file_size = VALUES(file_size),
+         data = VALUES(data),
+         updated_at = CURRENT_TIMESTAMP`,
+      [bukuId, fileName, fileSize, pdfFile.buffer]
+    );
+  }
 }
 
 async function generateCode(executor, table, column, prefix) {
@@ -310,10 +383,13 @@ router.get('/bootstrap', async (req, res, next) => {
       SELECT
         b.id, b.kode_buku, b.judul, b.penulis, b.penerbit, b.tahun_terbit,
         b.isbn, b.kategori, b.stok_total, b.stok_tersedia, b.lokasi_rak,
-        b.deskripsi, b.warna_sampul, b.sampul_url, b.created_at, b.updated_at,
+        b.deskripsi, b.warna_sampul, b.sampul_url, b.pdf_url, b.created_at, b.updated_at,
         CASE WHEN COALESCE(b.konten_ebook, '') <> '' THEN 1 ELSE 0 END AS has_custom_ebook,
+        bp.file_name AS pdf_file_name,
+        bp.file_size AS pdf_file_size,
         (SELECT COUNT(*) FROM peminjaman p WHERE p.buku_id = b.id AND p.status = 'dipinjam') AS sedang_dipinjam
       FROM buku b
+      LEFT JOIN buku_pdf bp ON bp.buku_id = b.id
       ORDER BY b.id DESC
     `);
 
@@ -440,6 +516,10 @@ router.get('/bootstrap', async (req, res, next) => {
         tahun_terbit: Number(b.tahun_terbit),
         stok_total: stokTotal,
         stok_tersedia: stokAvail,
+        pdf_url: b.pdf_url || '',
+        pdf_file_name: b.pdf_file_name || '',
+        pdf_file_size: Number(b.pdf_file_size || 0),
+        has_pdf: Boolean(b.pdf_file_name || b.pdf_url),
         has_custom_ebook: Number(b.has_custom_ebook || 0) === 1,
         sedang_dipinjam: Number(b.sedang_dipinjam || 0),
       };
@@ -470,8 +550,37 @@ router.get('/bootstrap', async (req, res, next) => {
 });
 
 /* ==========================================================
-   READ E-BOOK (publik: bisa dibuka langsung di HP maupun desktop)
+   READ E-BOOK & STREAM PDF (publik: bisa dibuka di HP & desktop)
    ========================================================== */
+router.get('/buku/:id/pdf', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id || 0);
+    if (!Number.isInteger(id) || id <= 0) {
+      return sendJson(res, false, 'ID buku tidak valid.', null, 400);
+    }
+
+    const [rows] = await db.execute(
+      'SELECT file_name, mime_type, file_size, data FROM buku_pdf WHERE buku_id = ?',
+      [id]
+    );
+    if (rows.length === 0 || !rows[0].data) {
+      return sendJson(res, false, 'File PDF untuk buku ini belum tersedia.', null, 404);
+    }
+
+    const pdf = rows[0];
+    const buf = Buffer.isBuffer(pdf.data) ? pdf.data : Buffer.from(pdf.data);
+    const safeName = sanitizePdfFilename(pdf.file_name);
+
+    res.setHeader('Content-Type', pdf.mime_type || 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+    res.setHeader('Content-Length', buf.length);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.end(buf);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/buku/:id/read', async (req, res, next) => {
   try {
     const id = Number(req.params.id || 0);
@@ -479,7 +588,13 @@ router.get('/buku/:id/read', async (req, res, next) => {
       return sendJson(res, false, 'ID buku tidak valid.', null, 400);
     }
 
-    const [rows] = await db.execute('SELECT * FROM buku WHERE id = ?', [id]);
+    const [rows] = await db.execute(
+      `SELECT b.*, bp.file_name AS pdf_file_name, bp.file_size AS pdf_file_size
+       FROM buku b
+       LEFT JOIN buku_pdf bp ON bp.buku_id = b.id
+       WHERE b.id = ?`,
+      [id]
+    );
     if (rows.length === 0) {
       return sendJson(res, false, 'Data buku tidak ditemukan.', null, 404);
     }
@@ -499,13 +614,31 @@ router.get('/buku/:id/read', async (req, res, next) => {
       stok_tersedia: Number(b.stok_tersedia || 0),
       warna_sampul: b.warna_sampul || 'indigo',
       sampul_url: b.sampul_url || '',
+      pdf_url: b.pdf_url || '',
       deskripsi: b.deskripsi || '',
       konten_ebook: b.konten_ebook || '',
     };
 
     const reader = getBookReaderContent(book);
     const { konten_ebook, ...publicBook } = book;
-    const payload = { buku: publicBook, reader };
+    let pdf = null;
+    if (b.pdf_file_name) {
+      pdf = {
+        url: `api/buku/${book.id}/pdf`,
+        file_name: b.pdf_file_name,
+        file_size: Number(b.pdf_file_size || 0),
+        external: false,
+      };
+    } else if (book.pdf_url) {
+      pdf = {
+        url: book.pdf_url,
+        file_name: path.basename(book.pdf_url.split('?')[0]) || 'dokumen.pdf',
+        file_size: 0,
+        external: true,
+      };
+    }
+
+    const payload = { buku: publicBook, reader, pdf };
     if (req.user?.role === 'admin') {
       payload.raw_konten = konten_ebook;
     }
@@ -519,7 +652,9 @@ router.get('/buku/:id/read', async (req, res, next) => {
 /* ==========================================================
    CRUD BUKU
    ========================================================== */
-router.post('/buku', requireAdmin, upload.single('sampul_file'), async (req, res, next) => {
+router.post('/buku', requireAdmin, uploadBookFiles, async (req, res, next) => {
+  const coverFile = req.files?.sampul_file?.[0] || null;
+  const pdfFile = req.files?.pdf_file?.[0] || null;
   try {
     const b = req.body || {};
     const judul = String(b.judul || '').trim();
@@ -535,15 +670,12 @@ router.post('/buku', requireAdmin, upload.single('sampul_file'), async (req, res
     const warnaSampul = ALLOWED_COVER_THEMES.includes(b.warna_sampul) ? b.warna_sampul : 'indigo';
 
     if (!judul || !penulis || !kategori) {
-      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
       return sendJson(res, false, 'Judul, penulis, dan kategori wajib diisi.', null, 400);
     }
     if (!Number.isInteger(tahunTerbit) || tahunTerbit < 1800 || tahunTerbit > 2100) {
-      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
       return sendJson(res, false, 'Tahun terbit harus di antara 1800 hingga 2100.', null, 400);
     }
     if (!Number.isInteger(stokTotal) || stokTotal < 1) {
-      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
       return sendJson(res, false, 'Stok total minimal 1 eksemplar.', null, 400);
     }
 
@@ -554,43 +686,48 @@ router.post('/buku', requireAdmin, upload.single('sampul_file'), async (req, res
     } else {
       const [dup] = await db.execute('SELECT id FROM buku WHERE kode_buku = ?', [kodeBuku]);
       if (dup.length > 0) {
-        if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
         return sendJson(res, false, `Kode buku '${kodeBuku}' sudah digunakan.`, null, 400);
       }
     }
 
     let sampulUrl;
+    let pdfUrl;
     try {
-      sampulUrl = resolveCoverUrl(req.file, '', false, b.sampul_url);
+      sampulUrl = resolveCoverUrl(coverFile, '', false, b.sampul_url);
+      validatePdfFile(pdfFile);
+      pdfUrl = resolvePdfUrl(b.pdf_url);
     } catch (e) {
-      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
       return sendJson(res, false, e.message, null, 400);
     }
 
     const [result] = await db.execute(
-      `INSERT INTO buku (kode_buku, judul, penulis, penerbit, tahun_terbit, isbn, kategori, stok_total, stok_tersedia, lokasi_rak, deskripsi, warna_sampul, sampul_url, konten_ebook)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [kodeBuku, judul, penulis, penerbit, tahunTerbit, isbn, kategori, stokTotal, stokTotal, lokasiRak, deskripsi, warnaSampul, sampulUrl, kontenEbook]
+      `INSERT INTO buku (kode_buku, judul, penulis, penerbit, tahun_terbit, isbn, kategori, stok_total, stok_tersedia, lokasi_rak, deskripsi, warna_sampul, sampul_url, konten_ebook, pdf_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [kodeBuku, judul, penulis, penerbit, tahunTerbit, isbn, kategori, stokTotal, stokTotal, lokasiRak, deskripsi, warnaSampul, sampulUrl, kontenEbook, pdfUrl]
     );
 
-    return sendJson(res, true, `Buku "${judul}" berhasil ditambahkan.`, { id: Number(result.insertId) }, 201);
+    const bukuId = Number(result.insertId);
+    if (pdfFile) {
+      await upsertBookPdf(bukuId, pdfFile);
+    }
+
+    return sendJson(res, true, `Buku "${judul}" berhasil ditambahkan.`, { id: bukuId }, 201);
   } catch (err) {
-    if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
     next(err);
   }
 });
 
-router.put('/buku/:id', requireAdmin, upload.single('sampul_file'), async (req, res, next) => {
+router.put('/buku/:id', requireAdmin, uploadBookFiles, async (req, res, next) => {
+  const coverFile = req.files?.sampul_file?.[0] || null;
+  const pdfFile = req.files?.pdf_file?.[0] || null;
   try {
     const id = Number(req.params.id || 0);
-    if (id <= 0) {
-      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
+    if (!Number.isInteger(id) || id <= 0) {
       return sendJson(res, false, 'ID buku tidak valid.', null, 400);
     }
 
     const [rows] = await db.execute('SELECT * FROM buku WHERE id = ?', [id]);
     if (rows.length === 0) {
-      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
       return sendJson(res, false, 'Data buku tidak ditemukan.', null, 404);
     }
     const existing = rows[0];
@@ -605,16 +742,15 @@ router.put('/buku/:id', requireAdmin, upload.single('sampul_file'), async (req, 
     const deskripsi = String(b.deskripsi || '').trim();
     const hasKontenInput = Object.prototype.hasOwnProperty.call(b, 'konten_ebook');
     const kontenEbook = hasKontenInput ? String(b.konten_ebook || '').trim() : (existing.konten_ebook || '');
+    const hasPdfUrlInput = Object.prototype.hasOwnProperty.call(b, 'pdf_url');
     const tahunTerbit = Number(b.tahun_terbit || existing.tahun_terbit);
     const stokTotal = Number(b.stok_total || existing.stok_total);
     const warnaSampul = ALLOWED_COVER_THEMES.includes(b.warna_sampul) ? b.warna_sampul : existing.warna_sampul;
 
     if (!judul || !penulis || !kategori) {
-      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
       return sendJson(res, false, 'Judul, penulis, dan kategori wajib diisi.', null, 400);
     }
     if (!Number.isInteger(tahunTerbit) || tahunTerbit < 1800 || tahunTerbit > 2100) {
-      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
       return sendJson(res, false, 'Tahun terbit harus di antara 1800 hingga 2100.', null, 400);
     }
 
@@ -624,7 +760,6 @@ router.put('/buku/:id', requireAdmin, upload.single('sampul_file'), async (req, 
     );
     const activeLoans = Number(activeRows[0].cnt || 0);
     if (!Number.isInteger(stokTotal) || stokTotal < activeLoans) {
-      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
       return sendJson(
         res,
         false,
@@ -634,38 +769,47 @@ router.put('/buku/:id', requireAdmin, upload.single('sampul_file'), async (req, 
       );
     }
     if (stokTotal < 1) {
-      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
       return sendJson(res, false, 'Stok total minimal 1 eksemplar.', null, 400);
     }
 
     const kodeBuku = String(b.kode_buku || '').trim() || existing.kode_buku;
     const [dup] = await db.execute('SELECT id FROM buku WHERE kode_buku = ? AND id != ?', [kodeBuku, id]);
     if (dup.length > 0) {
-      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
       return sendJson(res, false, `Kode buku '${kodeBuku}' sudah digunakan buku lain.`, null, 400);
     }
 
     const removeCover = b.remove_cover === '1' || b.remove_cover === true;
+    const removePdf = b.remove_pdf === '1' || b.remove_pdf === true;
     let sampulUrl;
+    let pdfUrl;
     try {
-      sampulUrl = resolveCoverUrl(req.file, existing.sampul_url || '', removeCover, b.sampul_url);
+      sampulUrl = resolveCoverUrl(coverFile, existing.sampul_url || '', removeCover, b.sampul_url);
+      validatePdfFile(pdfFile);
+      pdfUrl = hasPdfUrlInput ? resolvePdfUrl(b.pdf_url) : (existing.pdf_url || '');
+      if (removePdf && !pdfFile && !pdfUrl) {
+        pdfUrl = '';
+      }
     } catch (e) {
-      if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
       return sendJson(res, false, e.message, null, 400);
     }
 
     await db.execute(
       `UPDATE buku
        SET kode_buku = ?, judul = ?, penulis = ?, penerbit = ?, tahun_terbit = ?, isbn = ?,
-           kategori = ?, stok_total = ?, lokasi_rak = ?, deskripsi = ?, warna_sampul = ?, sampul_url = ?, konten_ebook = ?
+           kategori = ?, stok_total = ?, lokasi_rak = ?, deskripsi = ?, warna_sampul = ?, sampul_url = ?, konten_ebook = ?, pdf_url = ?
        WHERE id = ?`,
-      [kodeBuku, judul, penulis, penerbit, tahunTerbit, isbn, kategori, stokTotal, lokasiRak, deskripsi, warnaSampul, sampulUrl, kontenEbook, id]
+      [kodeBuku, judul, penulis, penerbit, tahunTerbit, isbn, kategori, stokTotal, lokasiRak, deskripsi, warnaSampul, sampulUrl, kontenEbook, pdfUrl, id]
     );
+
+    if (pdfFile) {
+      await upsertBookPdf(id, pdfFile);
+    } else if (removePdf) {
+      await db.execute('DELETE FROM buku_pdf WHERE buku_id = ?', [id]);
+    }
 
     await db.syncBookStock(db, id);
     return sendJson(res, true, `Data buku "${judul}" berhasil diperbarui.`, { id });
   } catch (err) {
-    if (req.file && req.file.filename) deleteLocalCover(`uploads/covers/${req.file.filename}`);
     next(err);
   }
 });
@@ -1004,12 +1148,13 @@ router.delete('/peminjaman/:id', requireAdmin, async (req, res, next) => {
 router.use((err, _req, res, _next) => {
   if (err instanceof multer.MulterError) {
     if (err.code === 'LIMIT_FILE_SIZE') {
-      return sendJson(res, false, `Ukuran gambar sampul maksimal ${IS_VERCEL ? 2 : 3} MB.`, null, 400);
+      return sendJson(res, false, 'Ukuran file maksimal 3 MB.', null, 400);
     }
     return sendJson(res, false, `Gagal mengunggah file: ${err.message}`, null, 400);
   }
-  const status = err.message && err.message.startsWith('Format sampul') ? 400 : 500;
-  return sendJson(res, false, err.message || 'Terjadi kesalahan pada server.', null, status);
+  const msg = String(err.message || '');
+  const isClientErr = msg.startsWith('Format ') || msg.startsWith('Field upload') || msg.startsWith('Ukuran ');
+  return sendJson(res, false, msg || 'Terjadi kesalahan pada server.', null, isClientErr ? 400 : 500);
 });
 
 module.exports = router;

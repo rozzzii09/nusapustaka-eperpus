@@ -184,6 +184,7 @@ async function initPostgres() {
       warna_sampul VARCHAR(20) NOT NULL DEFAULT 'indigo',
       sampul_url TEXT NOT NULL DEFAULT '',
       konten_ebook TEXT NOT NULL DEFAULT '',
+      pdf_url TEXT NOT NULL DEFAULT '',
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
@@ -249,10 +250,24 @@ async function initPostgres() {
     console.log('[DB] Cloud PostgreSQL (Neon) berhasil diinisialisasi & diisi data awal.');
   }
 
-  // Migrasi idempoten kolom konten_ebook untuk fitur E-Book Reader
+  // Migrasi idempoten kolom konten_ebook & pdf_url serta tabel buku_pdf
   await pool.query(`
     ALTER TABLE buku
     ADD COLUMN IF NOT EXISTS konten_ebook TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    ALTER TABLE buku
+    ADD COLUMN IF NOT EXISTS pdf_url TEXT NOT NULL DEFAULT '';
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS buku_pdf (
+      buku_id INTEGER PRIMARY KEY REFERENCES buku(id) ON DELETE CASCADE,
+      file_name VARCHAR(255) NOT NULL DEFAULT 'dokumen.pdf',
+      mime_type VARCHAR(80) NOT NULL DEFAULT 'application/pdf',
+      file_size INTEGER NOT NULL DEFAULT 0,
+      data BYTEA NOT NULL,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   // Migrasi idempoten tabel users (tetap jalan walau tabel buku sudah ada)
@@ -359,7 +374,7 @@ async function initMysql() {
       console.log(`[DB] MySQL "${safeDbName}": menambahkan ${seedResult.inserted} judul buku awal.`);
     }
 
-    // Migrasi idempoten kolom konten_ebook untuk fitur E-Book Reader
+    // Migrasi idempoten kolom konten_ebook & pdf_url serta tabel buku_pdf
     const [ebookCol] = await conn.query(
       `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'buku' AND COLUMN_NAME = 'konten_ebook'`,
@@ -368,6 +383,25 @@ async function initMysql() {
     if (ebookCol.length === 0) {
       await conn.query('ALTER TABLE buku ADD COLUMN konten_ebook MEDIUMTEXT');
     }
+    const [pdfUrlCol] = await conn.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'buku' AND COLUMN_NAME = 'pdf_url'`,
+      [safeDbName]
+    );
+    if (pdfUrlCol.length === 0) {
+      await conn.query("ALTER TABLE buku ADD COLUMN pdf_url VARCHAR(500) NOT NULL DEFAULT ''");
+    }
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS buku_pdf (
+        buku_id INT PRIMARY KEY,
+        file_name VARCHAR(255) NOT NULL DEFAULT 'dokumen.pdf',
+        mime_type VARCHAR(80) NOT NULL DEFAULT 'application/pdf',
+        file_size INT NOT NULL DEFAULT 0,
+        data LONGBLOB NOT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT fk_buku_pdf_buku FOREIGN KEY (buku_id) REFERENCES buku(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
 
     // Migrasi idempoten tabel users (tetap jalan walau tabel buku sudah ada)
     await conn.query(`

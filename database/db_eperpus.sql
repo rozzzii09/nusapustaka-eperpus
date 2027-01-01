@@ -11,6 +11,7 @@ CREATE DATABASE IF NOT EXISTS db_eperpus
 USE db_eperpus;
 
 DROP TABLE IF EXISTS peminjaman;
+DROP TABLE IF EXISTS buku_pdf;
 DROP TABLE IF EXISTS users;
 DROP TABLE IF EXISTS anggota;
 DROP TABLE IF EXISTS buku;
@@ -34,8 +35,22 @@ CREATE TABLE buku (
   warna_sampul VARCHAR(20) NOT NULL DEFAULT 'indigo',
   sampul_url MEDIUMTEXT,
   konten_ebook MEDIUMTEXT,
+  pdf_url VARCHAR(500) NOT NULL DEFAULT '',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ----------------------------------------------------------
+-- Tabel: buku_pdf (file PDF isi e-book per buku)
+-- ----------------------------------------------------------
+CREATE TABLE buku_pdf (
+  buku_id INT PRIMARY KEY,
+  file_name VARCHAR(255) NOT NULL DEFAULT 'dokumen.pdf',
+  mime_type VARCHAR(80) NOT NULL DEFAULT 'application/pdf',
+  file_size INT NOT NULL DEFAULT 0,
+  data LONGBLOB NOT NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_buku_pdf_buku FOREIGN KEY (buku_id) REFERENCES buku(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------

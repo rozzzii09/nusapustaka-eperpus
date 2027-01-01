@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="assets/css/style.css?v=20270101">
+  <link rel="stylesheet" href="assets/css/style.css?v=20270102">
   <script>
     (function () {
       try {
@@ -350,7 +350,7 @@
        MODAL 1: Form Tambah / Edit Buku
        ====================================================== -->
   <div class="modal-backdrop" id="modalBookForm" role="dialog" aria-modal="true" aria-labelledby="modalBookTitle">
-    <div class="modal">
+    <div class="modal modal-lg">
       <div class="modal-header">
         <h3 class="modal-title" id="modalBookTitle">Tambah Buku Baru</h3>
         <button type="button" class="btn btn-ghost btn-icon-sm" data-close-modal aria-label="Tutup">
@@ -362,6 +362,7 @@
           <input type="hidden" name="id" id="bookId">
           <input type="hidden" name="warna_sampul" id="bookColor" value="indigo">
           <input type="hidden" name="remove_cover" id="bookRemoveCover" value="0">
+          <input type="hidden" name="remove_pdf" id="bookRemovePdf" value="0">
 
           <div class="book-form-layout">
             <div class="cover-preview-panel">
@@ -384,7 +385,20 @@
                 <input type="file" name="sampul_file" id="bookCoverFile" accept="image/jpeg,image/png,image/webp" class="sr-only">
               </label>
               <button type="button" class="btn btn-ghost btn-sm" id="btnRemoveCover" style="display: none;">Hapus Gambar</button>
-              <span class="form-hint" style="text-align: center;">Opsional, maks 3 MB</span>
+              <span class="form-hint" style="text-align: center;">JPG/PNG/WebP, maks 2 MB</span>
+
+              <div class="panel-divider"></div>
+
+              <label class="upload-label upload-pdf-label">
+                <span data-icon="fileText" data-size="14"></span>
+                <span>Upload PDF Isi Buku</span>
+                <input type="file" name="pdf_file" id="bookPdfFile" accept="application/pdf,.pdf" class="sr-only">
+              </label>
+              <div class="pdf-file-chip" id="bookPdfChip" style="display: none;">
+                <span class="pdf-file-name" id="bookPdfChipName">file.pdf</span>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnRemovePdf" style="padding: 2px 6px; font-size: 11px;">Hapus</button>
+              </div>
+              <span class="form-hint" style="text-align: center;">PDF maks 3 MB. File lebih besar pakai URL PDF.</span>
             </div>
 
             <div class="form-grid">
@@ -403,14 +417,14 @@
                 <input type="text" class="input" id="bookPenerbit" name="penerbit" placeholder="Nama penerbit">
               </div>
 
-              <div class="form-group">
+              <div class="form-group full">
                 <label class="form-label" for="bookKategori">Kategori <span class="req">*</span></label>
                 <select class="select" id="bookKategori" name="kategori" required></select>
               </div>
 
               <div class="form-group">
                 <label class="form-label" for="bookTahun">Tahun Terbit <span class="req">*</span></label>
-                <input type="number" class="input" id="bookTahun" name="tahun_terbit" required min="1800" max="2100" value="2026">
+                <input type="number" class="input" id="bookTahun" name="tahun_terbit" required min="1800" max="2100" value="2027">
               </div>
 
               <div class="form-group">
@@ -428,25 +442,34 @@
                 <input type="text" class="input" id="bookKode" name="kode_buku" placeholder="Otomatis jika kosong">
               </div>
 
-              <div class="form-group">
+              <div class="form-group full">
                 <label class="form-label" for="bookIsbn">ISBN</label>
                 <input type="text" class="input" id="bookIsbn" name="isbn" placeholder="978-xxx-xxx-xxx-x">
               </div>
 
-              <div class="form-group full">
+              <div class="form-group">
                 <label class="form-label" for="bookSampulUrl">URL Gambar Sampul (Opsional)</label>
                 <input type="text" class="input" id="bookSampulUrl" name="sampul_url" placeholder="https://contoh.com/cover.jpg">
               </div>
 
-              <div class="form-group full">
-                <label class="form-label" for="bookDeskripsi">Sinopsis / Deskripsi</label>
-                <textarea class="textarea" id="bookDeskripsi" name="deskripsi" placeholder="Ringkasan singkat mengenai isi buku..."></textarea>
+              <div class="form-group">
+                <label class="form-label" for="bookPdfUrl">URL PDF Eksternal (Opsional)</label>
+                <input type="text" class="input" id="bookPdfUrl" name="pdf_url" placeholder="https://contoh.com/buku.pdf">
               </div>
 
               <div class="form-group full">
-                <label class="form-label" for="bookKontenEbook">Isi E-Book (Opsional)</label>
-                <textarea class="textarea" id="bookKontenEbook" name="konten_ebook" rows="4" placeholder="Pisahkan setiap bab dengan baris baru diawali ## Judul Bab"></textarea>
-                <span class="form-hint">Kosongkan bila ingin memakai konten bawaan. Pisahkan paragraf dengan satu baris kosong.</span>
+                <label class="form-label" for="bookDeskripsi">Sinopsis / Deskripsi</label>
+                <textarea class="textarea" id="bookDeskripsi" name="deskripsi" rows="3" placeholder="Ringkasan singkat mengenai isi buku..."></textarea>
+              </div>
+
+              <div class="form-group full">
+                <details class="form-collapse">
+                  <summary>Isi E-Book Teks (Opsional, alternatif selain PDF)</summary>
+                  <div class="form-collapse-body">
+                    <textarea class="textarea" id="bookKontenEbook" name="konten_ebook" rows="4" placeholder="Pisahkan setiap bab dengan baris baru diawali ## Judul Bab"></textarea>
+                    <span class="form-hint">Kosongkan bila memakai file PDF atau konten bawaan. Pisahkan paragraf dengan satu baris kosong.</span>
+                  </div>
+                </details>
               </div>
             </div>
           </div>
@@ -794,6 +817,33 @@
         </div>
       </div>
 
+      <!-- Bar Mode PDF vs Teks (tampil otomatis bila buku punya PDF) -->
+      <div class="reader-mode-bar" id="readerModeBar" style="display: none;">
+        <div class="reader-mode-tabs">
+          <button type="button" class="reader-mode-btn active" id="btnReaderModePdf">
+            <span data-icon="fileText" data-size="14"></span>
+            PDF
+          </button>
+          <button type="button" class="reader-mode-btn" id="btnReaderModeText">
+            <span data-icon="bookOpen" data-size="14"></span>
+            Ringkasan Teks
+          </button>
+        </div>
+        <a href="#" target="_blank" rel="noopener" class="reader-open-pdf-link" id="readerPdfOpenLink">
+          <span data-icon="externalLink" data-size="14"></span>
+          <span id="readerPdfOpenLabel">Buka / Unduh PDF</span>
+        </a>
+      </div>
+
+      <!-- Area PDF Viewer -->
+      <div class="reader-pdf-wrap" id="readerPdfWrap" style="display: none;">
+        <div class="reader-pdf-meta-bar">
+          <span id="readerPdfName">dokumen.pdf</span>
+          <span id="readerPdfSize"></span>
+        </div>
+        <iframe id="readerPdfFrame" class="reader-pdf-frame" title="Pembaca PDF"></iframe>
+      </div>
+
       <!-- Area Baca Utama -->
       <div class="reader-scroll" id="readerScroll">
         <article class="reader-article" id="readerArticle">
@@ -802,7 +852,7 @@
       </div>
 
       <!-- Navigasi Bab Bawah -->
-      <footer class="reader-footer">
+      <footer class="reader-footer" id="readerFooter">
         <button type="button" class="reader-nav-btn" id="btnPrevChapter">
           <span data-icon="chevronLeft" data-size="18"></span>
           <span>Sebelumnya</span>
@@ -816,7 +866,7 @@
     </div>
   </div>
 
-  <script src="assets/js/icons.js?v=20270101"></script>
-  <script src="assets/js/app.js?v=20270101"></script>
+  <script src="assets/js/icons.js?v=20270102"></script>
+  <script src="assets/js/app.js?v=20270102"></script>
 </body>
 </html>
