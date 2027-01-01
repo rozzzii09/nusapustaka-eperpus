@@ -183,6 +183,7 @@ async function initPostgres() {
       deskripsi TEXT,
       warna_sampul VARCHAR(20) NOT NULL DEFAULT 'indigo',
       sampul_url TEXT NOT NULL DEFAULT '',
+      konten_ebook TEXT NOT NULL DEFAULT '',
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
@@ -247,6 +248,12 @@ async function initPostgres() {
     `);
     console.log('[DB] Cloud PostgreSQL (Neon) berhasil diinisialisasi & diisi data awal.');
   }
+
+  // Migrasi idempoten kolom konten_ebook untuk fitur E-Book Reader
+  await pool.query(`
+    ALTER TABLE buku
+    ADD COLUMN IF NOT EXISTS konten_ebook TEXT NOT NULL DEFAULT '';
+  `);
 
   // Migrasi idempoten tabel users (tetap jalan walau tabel buku sudah ada)
   await pool.query(`
@@ -350,6 +357,16 @@ async function initMysql() {
     const seedResult = await seedCatalogBooks(conn, { isPostgres: false });
     if (seedResult.inserted > 0) {
       console.log(`[DB] MySQL "${safeDbName}": menambahkan ${seedResult.inserted} judul buku awal.`);
+    }
+
+    // Migrasi idempoten kolom konten_ebook untuk fitur E-Book Reader
+    const [ebookCol] = await conn.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'buku' AND COLUMN_NAME = 'konten_ebook'`,
+      [safeDbName]
+    );
+    if (ebookCol.length === 0) {
+      await conn.query('ALTER TABLE buku ADD COLUMN konten_ebook MEDIUMTEXT');
     }
 
     // Migrasi idempoten tabel users (tetap jalan walau tabel buku sudah ada)

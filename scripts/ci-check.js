@@ -9,6 +9,7 @@ const {
   INITIAL_BOOKS,
   seedCatalogBooks,
 } = require('../config/catalog-seed');
+const { EBOOK_LIBRARY, getBookReaderContent } = require('../config/ebook-content');
 
 const root = path.join(__dirname, '..');
 
@@ -17,6 +18,7 @@ const jsFiles = [
   'api/index.js',
   'config/auth.js',
   'config/catalog-seed.js',
+  'config/ebook-content.js',
   'config/database.js',
   'routes/api.js',
   'public/assets/js/icons.js',
@@ -27,6 +29,7 @@ const requiredFiles = [
   'package.json',
   'vercel.json',
   'config/catalog-seed.js',
+  'config/ebook-content.js',
   'public/index.html',
   'public/assets/css/style.css',
   'database/db_eperpus.sql',
@@ -157,7 +160,58 @@ async function run() {
     failed = true;
   }
 
-  // 6. Cek keamanan: pastikan .env ada di .gitignore
+  // 6. Uji modul ebook-content (72 bab bawaan + 3 mode source)
+  const ebookErrors = [];
+  for (const b of INITIAL_BOOKS) {
+    const chs = EBOOK_LIBRARY[b.kode_buku];
+    if (!Array.isArray(chs) || chs.length < 3) {
+      ebookErrors.push(`Missing/short EBOOK_LIBRARY entry for ${b.kode_buku}`);
+      continue;
+    }
+    for (const ch of chs) {
+      if (!ch.judul || !Array.isArray(ch.paragraf) || ch.paragraf.length < 2) {
+        ebookErrors.push(`Invalid chapter in ${b.kode_buku}`);
+      }
+      if (/\u2014/.test(ch.judul) || ch.paragraf.some((p) => /\u2014/.test(p))) {
+        ebookErrors.push(`Found em-dash in ebook content of ${b.kode_buku}`);
+      }
+    }
+  }
+
+  const dbMode = getBookReaderContent({
+    kode_buku: 'BK-2026-001',
+    judul: 'Buku Custom',
+    konten_ebook: '## Bab A\nParagraf satu.\n\nParagraf dua.\n\n## Bab B\nParagraf tiga.',
+  });
+  if (dbMode.source !== 'database' || dbMode.total_bab !== 2) {
+    ebookErrors.push(`database mode failed: source=${dbMode.source}, total_bab=${dbMode.total_bab}`);
+  }
+
+  const curatedMode = getBookReaderContent({ kode_buku: 'BK-2026-011', judul: 'The Pragmatic Programmer' });
+  if (curatedMode.source !== 'curated' || curatedMode.total_bab !== 3) {
+    ebookErrors.push(`curated mode failed: source=${curatedMode.source}, total_bab=${curatedMode.total_bab}`);
+  }
+
+  const summaryMode = getBookReaderContent({
+    kode_buku: 'BK-CUSTOM-999',
+    judul: 'Buku Baru Admin',
+    penulis: 'Penulis Tes',
+    deskripsi: 'Deskripsi singkat buku baru.',
+    stok_total: 2,
+    stok_tersedia: 2,
+  });
+  if (summaryMode.source !== 'summary' || summaryMode.total_bab < 2) {
+    ebookErrors.push(`summary mode failed: source=${summaryMode.source}, total_bab=${summaryMode.total_bab}`);
+  }
+
+  if (ebookErrors.length === 0) {
+    console.log('[OK] E-Book Content: 24 books (72 chapters), clean copy, database/curated/summary modes OK');
+  } else {
+    console.error('[FAIL] E-Book Content errors:', ebookErrors);
+    failed = true;
+  }
+
+  // 7. Cek keamanan: pastikan .env ada di .gitignore
   const gitignorePath = path.join(root, '.gitignore');
   if (fs.existsSync(gitignorePath)) {
     const gi = fs.readFileSync(gitignorePath, 'utf8');

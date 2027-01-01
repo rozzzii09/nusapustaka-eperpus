@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const multer = require('multer');
 const db = require('../config/database');
 const { DEFAULT_CATEGORIES, ALLOWED_COVER_THEMES } = require('../config/catalog-seed');
+const { getBookReaderContent } = require('../config/ebook-content');
 const {
   hashPassword,
   verifyPassword,
@@ -307,7 +308,10 @@ router.get('/bootstrap', async (req, res, next) => {
 
     const [bukuRows] = await db.query(`
       SELECT
-        b.*,
+        b.id, b.kode_buku, b.judul, b.penulis, b.penerbit, b.tahun_terbit,
+        b.isbn, b.kategori, b.stok_total, b.stok_tersedia, b.lokasi_rak,
+        b.deskripsi, b.warna_sampul, b.sampul_url, b.created_at, b.updated_at,
+        CASE WHEN COALESCE(b.konten_ebook, '') <> '' THEN 1 ELSE 0 END AS has_custom_ebook,
         (SELECT COUNT(*) FROM peminjaman p WHERE p.buku_id = b.id AND p.status = 'dipinjam') AS sedang_dipinjam
       FROM buku b
       ORDER BY b.id DESC
@@ -436,6 +440,7 @@ router.get('/bootstrap', async (req, res, next) => {
         tahun_terbit: Number(b.tahun_terbit),
         stok_total: stokTotal,
         stok_tersedia: stokAvail,
+        has_custom_ebook: Number(b.has_custom_ebook || 0) === 1,
         sedang_dipinjam: Number(b.sedang_dipinjam || 0),
       };
     });
@@ -465,6 +470,53 @@ router.get('/bootstrap', async (req, res, next) => {
 });
 
 /* ==========================================================
+   READ E-BOOK (publik: bisa dibuka langsung di HP maupun desktop)
+   ========================================================== */
+router.get('/buku/:id/read', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id || 0);
+    if (id <= 0) {
+      return sendJson(res, false, 'ID buku tidak valid.', null, 400);
+    }
+
+    const [rows] = await db.execute('SELECT * FROM buku WHERE id = ?', [id]);
+    if (rows.length === 0) {
+      return sendJson(res, false, 'Data buku tidak ditemukan.', null, 404);
+    }
+
+    const b = rows[0];
+    const book = {
+      id: Number(b.id),
+      kode_buku: b.kode_buku,
+      judul: b.judul,
+      penulis: b.penulis,
+      penerbit: b.penerbit || '',
+      tahun_terbit: Number(b.tahun_terbit),
+      isbn: b.isbn || '',
+      kategori: b.kategori,
+      lokasi_rak: b.lokasi_rak || 'Rak A-01',
+      stok_total: Number(b.stok_total || 0),
+      stok_tersedia: Number(b.stok_tersedia || 0),
+      warna_sampul: b.warna_sampul || 'indigo',
+      sampul_url: b.sampul_url || '',
+      deskripsi: b.deskripsi || '',
+      konten_ebook: b.konten_ebook || '',
+    };
+
+    const reader = getBookReaderContent(book);
+    const { konten_ebook, ...publicBook } = book;
+    const payload = { buku: publicBook, reader };
+    if (req.user?.role === 'admin') {
+      payload.raw_konten = konten_ebook;
+    }
+
+    return sendJson(res, true, 'Konten e-book berhasil dimuat.', payload);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/* ==========================================================
    CRUD BUKU
    ========================================================== */
 router.post('/buku', requireAdmin, upload.single('sampul_file'), async (req, res, next) => {
@@ -477,6 +529,7 @@ router.post('/buku', requireAdmin, upload.single('sampul_file'), async (req, res
     const isbn = String(b.isbn || '').trim();
     const lokasiRak = String(b.lokasi_rak || '').trim() || 'Rak A-01';
     const deskripsi = String(b.deskripsi || '').trim();
+    const kontenEbook = String(b.konten_ebook || '').trim();
     const tahunTerbit = Number(b.tahun_terbit || new Date().getFullYear());
     const stokTotal = Number(b.stok_total || 1);
     const warnaSampul = ALLOWED_COVER_THEMES.includes(b.warna_sampul) ? b.warna_sampul : 'indigo';
@@ -515,9 +568,9 @@ router.post('/buku', requireAdmin, upload.single('sampul_file'), async (req, res
     }
 
     const [result] = await db.execute(
-      `INSERT INTO buku (kode_buku, judul, penulis, penerbit, tahun_terbit, isbn, kategori, stok_total, stok_tersedia, lokasi_rak, deskripsi, warna_sampul, sampul_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [kodeBuku, judul, penulis, penerbit, tahunTerbit, isbn, kategori, stokTotal, stokTotal, lokasiRak, deskripsi, warnaSampul, sampulUrl]
+      `INSERT INTO buku (kode_buku, judul, penulis, penerbit, tahun_terbit, isbn, kategori, stok_total, stok_tersedia, lokasi_rak, deskripsi, warna_sampul, sampul_url, konten_ebook)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [kodeBuku, judul, penulis, penerbit, tahunTerbit, isbn, kategori, stokTotal, stokTotal, lokasiRak, deskripsi, warnaSampul, sampulUrl, kontenEbook]
     );
 
     return sendJson(res, true, `Buku "${judul}" berhasil ditambahkan.`, { id: Number(result.insertId) }, 201);
@@ -550,6 +603,8 @@ router.put('/buku/:id', requireAdmin, upload.single('sampul_file'), async (req, 
     const isbn = String(b.isbn || '').trim();
     const lokasiRak = String(b.lokasi_rak || '').trim() || 'Rak A-01';
     const deskripsi = String(b.deskripsi || '').trim();
+    const hasKontenInput = Object.prototype.hasOwnProperty.call(b, 'konten_ebook');
+    const kontenEbook = hasKontenInput ? String(b.konten_ebook || '').trim() : (existing.konten_ebook || '');
     const tahunTerbit = Number(b.tahun_terbit || existing.tahun_terbit);
     const stokTotal = Number(b.stok_total || existing.stok_total);
     const warnaSampul = ALLOWED_COVER_THEMES.includes(b.warna_sampul) ? b.warna_sampul : existing.warna_sampul;
@@ -602,9 +657,9 @@ router.put('/buku/:id', requireAdmin, upload.single('sampul_file'), async (req, 
     await db.execute(
       `UPDATE buku
        SET kode_buku = ?, judul = ?, penulis = ?, penerbit = ?, tahun_terbit = ?, isbn = ?,
-           kategori = ?, stok_total = ?, lokasi_rak = ?, deskripsi = ?, warna_sampul = ?, sampul_url = ?
+           kategori = ?, stok_total = ?, lokasi_rak = ?, deskripsi = ?, warna_sampul = ?, sampul_url = ?, konten_ebook = ?
        WHERE id = ?`,
-      [kodeBuku, judul, penulis, penerbit, tahunTerbit, isbn, kategori, stokTotal, lokasiRak, deskripsi, warnaSampul, sampulUrl, id]
+      [kodeBuku, judul, penulis, penerbit, tahunTerbit, isbn, kategori, stokTotal, lokasiRak, deskripsi, warnaSampul, sampulUrl, kontenEbook, id]
     );
 
     await db.syncBookStock(db, id);

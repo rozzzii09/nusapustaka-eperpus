@@ -32,7 +32,49 @@
     activeReturnLoan: null,
     previewObjectUrl: null,
     editingCoverUrl: '',
+    reader: {
+      book: null,
+      data: null,
+      chapterIndex: 0,
+      prefs: loadReaderPrefs(),
+      progress: loadReadingProgress(),
+    },
   };
+
+  function loadReaderPrefs() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('eperpus_reader_prefs') || '{}');
+      return {
+        theme: ['light', 'sepia', 'dark'].includes(saved.theme) ? saved.theme : 'light',
+        fontSize: Math.min(24, Math.max(15, Number(saved.fontSize || 18))),
+        fontFamily: saved.fontFamily === 'sans' ? 'sans' : 'serif',
+      };
+    } catch {
+      return { theme: 'light', fontSize: 18, fontFamily: 'serif' };
+    }
+  }
+
+  function saveReaderPrefs() {
+    try {
+      localStorage.setItem('eperpus_reader_prefs', JSON.stringify(state.reader.prefs));
+    } catch {}
+  }
+
+  function loadReadingProgress() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('eperpus_reading_progress') || '{}');
+      return saved && typeof saved === 'object' ? saved : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveBookProgress(bookId, chapterIndex) {
+    state.reader.progress[String(bookId)] = chapterIndex;
+    try {
+      localStorage.setItem('eperpus_reading_progress', JSON.stringify(state.reader.progress));
+    } catch {}
+  }
 
   /* -------------------- Helpers -------------------- */
   const $ = (sel, root = document) => root.querySelector(sel);
@@ -479,6 +521,7 @@
                   </td>
                   <td data-label="Aksi">
                     <div class="cell-actions">
+                      <button type="button" class="btn btn-primary btn-sm" data-action="read-book" data-id="${b.id}">${window.icon('bookOpen', 14)} Baca</button>
                       <button type="button" class="btn btn-soft btn-sm" data-action="borrow-book" data-id="${b.id}" ${b.stok_tersedia <= 0 ? 'disabled' : ''}>Pinjam</button>
                       <button type="button" class="btn btn-secondary btn-icon-sm" data-action="detail-book" data-id="${b.id}" title="Detail">${window.icon('eye', 15)}</button>
                       ${admin ? `
@@ -503,11 +546,17 @@
           const badgeHtml = b.stok_tersedia > 0
             ? `<span class="badge badge-emerald">${b.stok_tersedia}/${b.stok_total} Tersedia</span>`
             : `<span class="badge badge-rose">Habis</span>`;
+          const savedIdx = state.reader.progress[String(b.id)];
+          const hasProgress = typeof savedIdx === 'number' && savedIdx >= 0;
+          const progressChip = hasProgress
+            ? `<span class="book-stage-progress">Bab ${savedIdx + 1}</span>`
+            : '';
           return `
             <article class="book-card">
               <div class="book-stage" data-action="detail-book" data-id="${b.id}">
                 <span class="book-stage-code">${esc(b.kode_buku)}</span>
                 <div class="book-stage-badge">${badgeHtml}</div>
+                ${progressChip}
                 ${renderCoverHtml(b)}
               </div>
               <div class="book-body">
@@ -520,15 +569,20 @@
                 </div>
               </div>
               <div class="book-footer">
+                <button type="button" class="btn btn-primary btn-sm btn-read" data-action="read-book" data-id="${b.id}">
+                  ${window.icon('bookOpen', 14)}
+                  ${hasProgress ? 'Lanjut' : 'Baca'}
+                </button>
                 <button type="button" class="btn btn-soft btn-sm btn-borrow" data-action="borrow-book" data-id="${b.id}" ${b.stok_tersedia <= 0 ? 'disabled' : ''}>
                   ${window.icon('bookmark', 14)}
                   ${b.stok_tersedia > 0 ? 'Pinjam' : 'Habis'}
                 </button>
-                <button type="button" class="btn btn-secondary btn-icon-sm" data-action="detail-book" data-id="${b.id}" title="Lihat Detail">${window.icon('eye', 15)}</button>
                 ${admin ? `
                   <button type="button" class="btn btn-secondary btn-icon-sm" data-action="edit-book" data-id="${b.id}" title="Edit Buku">${window.icon('edit', 15)}</button>
                   <button type="button" class="btn btn-danger-soft btn-icon-sm" data-action="delete-book" data-id="${b.id}" title="Hapus Buku">${window.icon('trash', 15)}</button>
-                ` : ''}
+                ` : `
+                  <button type="button" class="btn btn-secondary btn-icon-sm" data-action="detail-book" data-id="${b.id}" title="Lihat Detail">${window.icon('eye', 15)}</button>
+                `}
               </div>
             </article>
           `;
@@ -826,8 +880,18 @@
       state.editingCoverUrl = book.sampul_url || '';
       $('#bookSampulUrl').value = (book.sampul_url && /^https?:\/\//i.test(book.sampul_url)) ? book.sampul_url : '';
       $('#bookDeskripsi').value = book.deskripsi || '';
+      $('#bookKontenEbook').value = '';
       $('#bookColor').value = THEMES.includes(book.warna_sampul) ? book.warna_sampul : 'indigo';
       updateCoverPreview();
+      if (book.has_custom_ebook) {
+        apiRequest(`/buku/${book.id}/read`)
+          .then((res) => {
+            if (Number($('#bookId').value) === book.id && typeof res.data?.raw_konten === 'string') {
+              $('#bookKontenEbook').value = res.data.raw_konten;
+            }
+          })
+          .catch(() => {});
+      }
     } else {
       $('#modalBookTitle').textContent = 'Tambah Buku Baru';
       $('#btnSubmitBook').textContent = 'Simpan Buku';
@@ -838,6 +902,7 @@
       $('#bookColor').value = 'indigo';
       state.editingCoverUrl = '';
       $('#bookSampulUrl').value = '';
+      $('#bookKontenEbook').value = '';
       updateCoverPreview();
     }
 
@@ -898,8 +963,11 @@
         <button type="button" class="btn btn-danger-soft" id="detailDeleteBtn">${window.icon('trash', 15)} Hapus</button>
         <button type="button" class="btn btn-secondary" id="detailEditBtn">${window.icon('edit', 15)} Edit</button>
       ` : ''}
-      <button type="button" class="btn btn-primary" id="detailBorrowBtn" ${book.stok_tersedia <= 0 ? 'disabled' : ''}>
-        ${window.icon('bookmark', 15)} Pinjam Buku Ini
+      <button type="button" class="btn btn-soft" id="detailBorrowBtn" ${book.stok_tersedia <= 0 ? 'disabled' : ''}>
+        ${window.icon('bookmark', 15)} Pinjam Buku
+      </button>
+      <button type="button" class="btn btn-primary" id="detailReadBtn">
+        ${window.icon('bookOpen', 15)} Baca E-Book
       </button>
     `;
 
@@ -917,8 +985,150 @@
       closeAllModals();
       openLoanModal(null, book.id);
     };
+    $('#detailReadBtn').onclick = () => {
+      closeAllModals();
+      openBookReader(book.id);
+    };
 
     openModal('modalBookDetail');
+  }
+
+  /* -------------------- E-Book Reader -------------------- */
+  function applyReaderPrefs() {
+    const shell = $('#readerShell');
+    const { theme, fontSize, fontFamily } = state.reader.prefs;
+    shell.setAttribute('data-reader-theme', theme);
+    shell.setAttribute('data-reader-font', fontFamily);
+    shell.style.setProperty('--reader-font-size', `${fontSize}px`);
+    $('#readerFontSizeVal').textContent = `${fontSize}px`;
+    $$('.reader-theme-btn').forEach((b) => b.classList.toggle('active', b.dataset.readerTheme === theme));
+    $$('.reader-font-btn').forEach((b) => b.classList.toggle('active', b.dataset.readerFont === fontFamily));
+  }
+
+  function updateReaderScrollProgress() {
+    const scroller = $('#readerScroll');
+    const bar = $('#readerProgressBar');
+    if (!scroller || !bar || !state.reader.data) return;
+    const totalBab = state.reader.data.total_bab || 1;
+    const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+    const localFrac = Math.min(1, Math.max(0, scroller.scrollTop / maxScroll));
+    const overallPct = Math.round(((state.reader.chapterIndex + localFrac) / totalBab) * 100);
+    bar.style.width = `${Math.min(100, Math.max(8, overallPct))}%`;
+  }
+
+  function renderReaderToc() {
+    const listEl = $('#readerTocList');
+    const data = state.reader.data;
+    if (!listEl || !data) return;
+    listEl.innerHTML = data.bab.map((ch, idx) => `
+      <button type="button" class="reader-toc-item ${idx === state.reader.chapterIndex ? 'active' : ''}" data-chapter-index="${idx}">
+        <span class="reader-toc-num">Bagian ${ch.nomor}</span>
+        <span>${esc(ch.judul)}</span>
+      </button>
+    `).join('');
+  }
+
+  function renderReaderChapter() {
+    const { book, data, chapterIndex } = state.reader;
+    if (!book || !data) return;
+    const ch = data.bab[chapterIndex];
+    if (!ch) return;
+
+    saveBookProgress(book.id, chapterIndex);
+    $('#readerHeaderTitle').textContent = book.judul;
+    $('#readerHeaderMeta').textContent = `${book.penulis} | Bab ${ch.nomor} dari ${data.total_bab}`;
+    $('#readerFooterProgress').textContent = `Bab ${ch.nomor} / ${data.total_bab}`;
+    $('#btnPrevChapter').disabled = chapterIndex <= 0;
+    $('#btnNextChapter').disabled = chapterIndex >= data.bab.length - 1;
+
+    const isLast = chapterIndex >= data.bab.length - 1;
+    const sourceNote = data.source === 'database'
+      ? 'Sumber teks: konten e-book yang diinput oleh admin perpustakaan.'
+      : data.source === 'curated'
+      ? 'Catatan: teks ini merupakan ringkasan bacaan edukatif roziE-perpus. Untuk membaca buku asli secara penuh, silakan pinjam versi cetak di perpustakaan.'
+      : 'Menampilkan ringkasan dan informasi edisi. Admin dapat melengkapi isi bab melalui tombol Edit Buku.';
+
+    const endBoxHtml = isLast
+      ? `
+        <div class="reader-end-box">
+          <strong>Bagian terakhir selesai dibaca</strong>
+          <p>Tertarik membaca edisi cetak "${esc(book.judul)}"? Stok tersedia saat ini: ${book.stok_tersedia} dari ${book.stok_total} eksemplar (${esc(book.lokasi_rak)}).</p>
+          <div class="reader-end-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="readerBorrowPhysicalBtn" ${book.stok_tersedia <= 0 ? 'disabled' : ''}>
+              ${window.icon('bookmark', 14)} Pinjam Buku Fisik
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" id="readerRestartBtn">Baca Ulang dari Bab 1</button>
+          </div>
+        </div>
+      `
+      : '';
+
+    $('#readerArticle').innerHTML = `
+      <div class="reader-eyebrow">Bagian ${ch.nomor} dari ${data.total_bab}</div>
+      <h1 class="reader-chapter-title">${esc(ch.judul)}</h1>
+      <div class="reader-chapter-meta">${esc(book.penulis)} | Estimasi baca total ${data.estimasi_menit} menit (${data.total_kata} kata)</div>
+      ${ch.paragraf.map((p) => `<p>${esc(p)}</p>`).join('')}
+      ${endBoxHtml}
+      <div class="reader-source-note">${esc(sourceNote)}</div>
+    `;
+
+    $('#readerBorrowPhysicalBtn')?.addEventListener('click', () => {
+      closeAllModals();
+      openLoanModal(null, book.id);
+    });
+    $('#readerRestartBtn')?.addEventListener('click', () => {
+      state.reader.chapterIndex = 0;
+      renderReaderChapter();
+    });
+
+    renderReaderToc();
+    const scroller = $('#readerScroll');
+    if (scroller) scroller.scrollTop = 0;
+    updateReaderScrollProgress();
+    renderBooks();
+  }
+
+  async function openBookReader(bookId) {
+    applyReaderPrefs();
+    $('#readerTocDrawer').classList.remove('open');
+    $('#readerPrefsPanel').classList.remove('open');
+    $('#btnReaderToc').classList.remove('active');
+    $('#btnReaderPrefs').classList.remove('active');
+    $('#readerHeaderTitle').textContent = 'Membuka buku...';
+    $('#readerHeaderMeta').textContent = 'Mengambil konten';
+    $('#readerFooterProgress').textContent = '...';
+    $('#readerArticle').innerHTML = '<p class="reader-loading">Menyiapkan halaman buku...</p>';
+    $('#btnPrevChapter').disabled = true;
+    $('#btnNextChapter').disabled = true;
+    openModal('modalReader');
+
+    try {
+      const res = await apiRequest(`/buku/${bookId}/read`);
+      const book = res.data.buku;
+      const readerData = res.data.reader;
+      const savedIdx = state.reader.progress[String(book.id)];
+      const safeIdx = typeof savedIdx === 'number' && savedIdx >= 0 && savedIdx < readerData.bab.length
+        ? savedIdx
+        : 0;
+
+      state.reader.book = book;
+      state.reader.data = readerData;
+      state.reader.chapterIndex = safeIdx;
+      renderReaderChapter();
+    } catch (err) {
+      $('#readerHeaderTitle').textContent = 'Gagal memuat buku';
+      $('#readerHeaderMeta').textContent = '';
+      $('#readerArticle').innerHTML = `
+        <div class="reader-end-box">
+          <strong>Konten belum bisa dibuka</strong>
+          <p>${esc(err.message)}</p>
+          <div class="reader-end-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="readerRetryBtn">Coba Lagi</button>
+          </div>
+        </div>
+      `;
+      $('#readerRetryBtn')?.addEventListener('click', () => openBookReader(bookId));
+    }
   }
 
   /* Loan Form Modal */
@@ -1264,7 +1474,9 @@
       const action = target.dataset.action;
       const id = Number(target.dataset.id);
 
-      if (action === 'detail-book') {
+      if (action === 'read-book') {
+        openBookReader(id);
+      } else if (action === 'detail-book') {
         const b = state.buku.find((x) => x.id === id);
         if (b) openBookDetail(b);
       } else if (action === 'edit-book') {
@@ -1301,10 +1513,91 @@
       });
     });
 
+    // E-Book Reader controls
+    $('#btnCloseReader').addEventListener('click', closeAllModals);
+    $('#btnReaderToc').addEventListener('click', () => {
+      const open = $('#readerTocDrawer').classList.toggle('open');
+      $('#btnReaderToc').classList.toggle('active', open);
+      if (open) {
+        $('#readerPrefsPanel').classList.remove('open');
+        $('#btnReaderPrefs').classList.remove('active');
+      }
+    });
+    $('#btnCloseReaderToc').addEventListener('click', () => {
+      $('#readerTocDrawer').classList.remove('open');
+      $('#btnReaderToc').classList.remove('active');
+    });
+    $('#btnReaderPrefs').addEventListener('click', () => {
+      const open = $('#readerPrefsPanel').classList.toggle('open');
+      $('#btnReaderPrefs').classList.toggle('active', open);
+      if (open) {
+        $('#readerTocDrawer').classList.remove('open');
+        $('#btnReaderToc').classList.remove('active');
+      }
+    });
+    $('#readerTocList').addEventListener('click', (e) => {
+      const item = e.target.closest('[data-chapter-index]');
+      if (!item) return;
+      state.reader.chapterIndex = Number(item.dataset.chapterIndex);
+      $('#readerTocDrawer').classList.remove('open');
+      $('#btnReaderToc').classList.remove('active');
+      renderReaderChapter();
+    });
+    $$('.reader-theme-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.reader.prefs.theme = btn.dataset.readerTheme;
+        saveReaderPrefs();
+        applyReaderPrefs();
+      });
+    });
+    $$('.reader-font-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.reader.prefs.fontFamily = btn.dataset.readerFont;
+        saveReaderPrefs();
+        applyReaderPrefs();
+      });
+    });
+    $('#btnFontDec').addEventListener('click', () => {
+      state.reader.prefs.fontSize = Math.max(15, state.reader.prefs.fontSize - 1);
+      saveReaderPrefs();
+      applyReaderPrefs();
+      updateReaderScrollProgress();
+    });
+    $('#btnFontInc').addEventListener('click', () => {
+      state.reader.prefs.fontSize = Math.min(24, state.reader.prefs.fontSize + 1);
+      saveReaderPrefs();
+      applyReaderPrefs();
+      updateReaderScrollProgress();
+    });
+    $('#btnPrevChapter').addEventListener('click', () => {
+      if (state.reader.chapterIndex > 0) {
+        state.reader.chapterIndex -= 1;
+        renderReaderChapter();
+      }
+    });
+    $('#btnNextChapter').addEventListener('click', () => {
+      const total = state.reader.data?.bab?.length || 0;
+      if (state.reader.chapterIndex < total - 1) {
+        state.reader.chapterIndex += 1;
+        renderReaderChapter();
+      }
+    });
+    $('#readerScroll').addEventListener('scroll', updateReaderScrollProgress);
+
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         closeAllModals();
+        return;
+      }
+      if ($('#modalReader').classList.contains('open')) {
+        if (e.key === 'ArrowLeft' && state.reader.chapterIndex > 0) {
+          state.reader.chapterIndex -= 1;
+          renderReaderChapter();
+        } else if (e.key === 'ArrowRight' && state.reader.data && state.reader.chapterIndex < state.reader.data.bab.length - 1) {
+          state.reader.chapterIndex += 1;
+          renderReaderChapter();
+        }
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {

@@ -442,6 +442,12 @@
                 <label class="form-label" for="bookDeskripsi">Sinopsis / Deskripsi</label>
                 <textarea class="textarea" id="bookDeskripsi" name="deskripsi" placeholder="Ringkasan singkat mengenai isi buku..."></textarea>
               </div>
+
+              <div class="form-group full">
+                <label class="form-label" for="bookKontenEbook">Isi E-Book (Opsional)</label>
+                <textarea class="textarea" id="bookKontenEbook" name="konten_ebook" rows="4" placeholder="Pisahkan setiap bab dengan baris baru diawali ## Judul Bab"></textarea>
+                <span class="form-hint">Kosongkan bila ingin memakai konten bawaan. Pisahkan paragraf dengan satu baris kosong.</span>
+              </div>
             </div>
           </div>
         </div>
@@ -720,6 +726,93 @@
           </button>
         </form>
       </div>
+    </div>
+  </div>
+
+  <!-- ======================================================
+       MODAL 8: E-Book Reader (Mobile-First)
+       ====================================================== -->
+  <div class="modal-backdrop reader-backdrop" id="modalReader" role="dialog" aria-modal="true" aria-labelledby="readerHeaderTitle">
+    <div class="reader-shell" id="readerShell" data-reader-theme="light" data-reader-font="serif">
+      <header class="reader-header">
+        <button type="button" class="reader-icon-btn" id="btnCloseReader" aria-label="Tutup pembaca">
+          <span data-icon="chevronLeft" data-size="20"></span>
+          <span class="reader-back-label">Tutup</span>
+        </button>
+        <div class="reader-header-center">
+          <div class="reader-header-title" id="readerHeaderTitle">Membaca Buku</div>
+          <div class="reader-header-meta" id="readerHeaderMeta">Memuat konten...</div>
+        </div>
+        <div class="reader-header-actions">
+          <button type="button" class="reader-icon-btn" id="btnReaderToc" aria-label="Daftar Isi" title="Daftar Isi">
+            <span data-icon="list" data-size="18"></span>
+          </button>
+          <button type="button" class="reader-icon-btn" id="btnReaderPrefs" aria-label="Pengaturan Tampilan" title="Pengaturan Tampilan">
+            <span data-icon="type" data-size="18"></span>
+          </button>
+        </div>
+        <div class="reader-progress-track" aria-hidden="true">
+          <div class="reader-progress-bar" id="readerProgressBar" style="width: 0%;"></div>
+        </div>
+      </header>
+
+      <!-- Panel Daftar Isi (TOC) -->
+      <aside class="reader-drawer" id="readerTocDrawer" aria-label="Daftar Isi">
+        <div class="reader-drawer-head">
+          <strong>Daftar Isi</strong>
+          <button type="button" class="reader-icon-btn" id="btnCloseReaderToc" aria-label="Tutup daftar isi">
+            <span data-icon="close" data-size="17"></span>
+          </button>
+        </div>
+        <div class="reader-toc-list" id="readerTocList"></div>
+      </aside>
+
+      <!-- Panel Pengaturan Baca (Aa) -->
+      <div class="reader-prefs-panel" id="readerPrefsPanel" aria-label="Pengaturan baca">
+        <div class="reader-pref-row">
+          <span class="reader-pref-label">Tema Kertas</span>
+          <div class="reader-theme-group">
+            <button type="button" class="reader-theme-btn active" data-reader-theme="light">Terang</button>
+            <button type="button" class="reader-theme-btn" data-reader-theme="sepia">Sepia</button>
+            <button type="button" class="reader-theme-btn" data-reader-theme="dark">Gelap</button>
+          </div>
+        </div>
+        <div class="reader-pref-row">
+          <span class="reader-pref-label">Ukuran Huruf</span>
+          <div class="reader-font-controls">
+            <button type="button" class="reader-step-btn" id="btnFontDec" aria-label="Perkecil huruf">A-</button>
+            <span class="reader-font-val" id="readerFontSizeVal">18px</span>
+            <button type="button" class="reader-step-btn" id="btnFontInc" aria-label="Perbesar huruf">A+</button>
+          </div>
+        </div>
+        <div class="reader-pref-row">
+          <span class="reader-pref-label">Gaya Huruf</span>
+          <div class="reader-theme-group">
+            <button type="button" class="reader-font-btn active" data-reader-font="serif">Serif</button>
+            <button type="button" class="reader-font-btn" data-reader-font="sans">Sans</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Area Baca Utama -->
+      <div class="reader-scroll" id="readerScroll">
+        <article class="reader-article" id="readerArticle">
+          <p class="reader-loading">Menyiapkan halaman buku...</p>
+        </article>
+      </div>
+
+      <!-- Navigasi Bab Bawah -->
+      <footer class="reader-footer">
+        <button type="button" class="reader-nav-btn" id="btnPrevChapter">
+          <span data-icon="chevronLeft" data-size="18"></span>
+          <span>Sebelumnya</span>
+        </button>
+        <div class="reader-footer-progress" id="readerFooterProgress">Bab 1 / 1</div>
+        <button type="button" class="reader-nav-btn" id="btnNextChapter">
+          <span>Berikutnya</span>
+          <span data-icon="chevronRight" data-size="18"></span>
+        </button>
+      </footer>
     </div>
   </div>
 
