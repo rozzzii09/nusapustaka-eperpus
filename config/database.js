@@ -6,6 +6,7 @@ const path = require('path');
 const mysql = require('mysql2/promise');
 const { Pool: PgPool, types: pgTypes } = require('pg');
 const { hashPassword } = require('./auth');
+const { seedCatalogBooks } = require('./catalog-seed');
 
 // Pastikan DATE Postgres dikembalikan persis 'YYYY-MM-DD' tanpa geser zona waktu UTC
 pgTypes.setTypeParser(1082, (v) => v);
@@ -213,21 +214,15 @@ async function initPostgres() {
   `);
 
   const countRes = await pool.query('SELECT COUNT(*) AS cnt FROM buku');
-  if (Number(countRes.rows[0]?.cnt || 0) === 0) {
-    await pool.query(`
-      INSERT INTO buku (kode_buku, judul, penulis, penerbit, tahun_terbit, isbn, kategori, stok_total, stok_tersedia, lokasi_rak, deskripsi, warna_sampul, sampul_url) VALUES
-      ('BK-2026-001', 'Filosofi Teras', 'Henry Manampiring', 'Kompas', 2018, '978-602-412-518-9', 'Sejarah & Filsafat', 5, 5, 'Rak D-02', 'Pengantar filsafat Stoa yang relevan untuk mengelola emosi negatif dan menjaga ketenangan mental di tengah tekanan modern. Ditulis ringan dengan ilustrasi serta contoh kasus kehidupan sehari-hari.', 'amber', ''),
-      ('BK-2026-002', 'Clean Code: Panduan Kode Bersih', 'Robert C. Martin', 'Prentice Hall', 2008, '978-013-235-088-4', 'Teknologi & Pemrograman', 4, 4, 'Rak A-01', 'Panduan klasik membangun perangkat lunak yang mudah dibaca, diuji, dan dirawat oleh tim. Membahas penamaan, struktur fungsi, refactoring, hingga prinsip kebersihan kode profesional.', 'indigo', ''),
-      ('BK-2026-003', 'Bumi Manusia', 'Pramoedya Ananta Toer', 'Lentera Dipantara', 2005, '978-979-973-123-4', 'Fiksi & Sastra', 6, 6, 'Rak B-04', 'Kisah Minke, pemuda pribumi yang berjuang menuntut keadilan dan martabat di era kolonial Hindia Belanda. Roman sejarah monumental yang memadukan cinta, pendidikan, dan kebangkitan bangsa.', 'rose', ''),
-      ('BK-2026-004', 'Atomic Habits', 'James Clear', 'Gramedia Pustaka Utama', 2019, '978-602-063-317-6', 'Bisnis & Ekonomi', 5, 5, 'Rak C-01', 'Kerangka praktis untuk membangun kebiasaan baik dan menghentikan kebiasaan buruk melalui perubahan kecil sebesar 1% setiap hari. Lengkap dengan empat hukum perubahan perilaku berbasis riset.', 'emerald', ''),
-      ('BK-2026-005', 'Designing Data-Intensive Applications', 'Martin Kleppmann', 'O''Reilly Media', 2017, '978-144-937-332-0', 'Teknologi & Pemrograman', 2, 2, 'Rak A-03', 'Bedah mendalam arsitektur sistem terdistribusi modern mulai dari basis data, replikasi, partisi, hingga pemrosesan stream. Referensi wajib bagi engineer yang merancang sistem skala besar.', 'cyan', ''),
-      ('BK-2026-006', 'Laut Bercerita', 'Leila S. Chudori', 'KPG (Kepustakaan Populer Gramedia)', 2017, '978-602-424-694-5', 'Fiksi & Sastra', 4, 4, 'Rak B-02', 'Novel menyentuh tentang persahabatan, idealisme, dan kehilangan para aktivis mahasiswa menjelang Reformasi 1998. Dituturkan melalui sudut pandang Biru Laut dan adiknya, Asmara Jati.', 'cyan', ''),
-      ('BK-2026-007', 'The Psychology of Money', 'Morgan Housel', 'Baca', 2021, '978-602-648-657-8', 'Bisnis & Ekonomi', 5, 5, 'Rak C-03', 'Kumpulan 19 cerita pendek mengenai cara manusia memandang uang, risiko, dan kesuksesan finansial. Menunjukkan bahwa perilaku bijak jauh lebih menentukan daripada rumus rumit.', 'emerald', ''),
-      ('BK-2026-008', 'Sapiens: Riwayat Singkat Umat Manusia', 'Yuval Noah Harari', 'KPG', 2017, '978-602-424-416-3', 'Sejarah & Filsafat', 3, 3, 'Rak D-01', 'Menelusuri perjalanan Homo sapiens dari pemburu-pengumpul hingga penguasa planet melalui revolusi kognitif, agrikultur, dan sains. Mengajak pembaca melihat ulang sejarah uang, negara, dan budaya.', 'violet', ''),
-      ('BK-2026-009', 'Refactoring UI', 'Adam Wathan & Steve Schoger', 'Self-Published', 2018, '978-173-294-780-1', 'Desain & Kreatif', 3, 3, 'Rak E-01', 'Buku praktis desain antarmuka untuk developer dan desainer tanpa teori berbelit. Mengupas hierarki visual, tipografi, spasi, pemilihan warna, dan efek kedalaman agar UI tampak profesional.', 'rose', ''),
-      ('BK-2026-010', 'Kosmos', 'Carl Sagan', 'KPG', 2016, '978-602-424-224-4', 'Sains & Matematika', 4, 4, 'Rak F-02', 'Eksplorasi puitis tentang asal-usul alam semesta, bintang, galaksi, dan perjalanan sains manusia sepanjang sejarah. Menghubungkan astronomi dengan rasa ingin tahu dan kemanusiaan.', 'indigo', '')
-      ON CONFLICT (kode_buku) DO NOTHING;
+  const wasEmpty = Number(countRes.rows[0]?.cnt || 0) === 0;
 
+  const seedResult = await seedCatalogBooks(pool, { isPostgres: true });
+  if (seedResult.inserted > 0) {
+    console.log(`[DB] Cloud PostgreSQL (Neon): menambahkan ${seedResult.inserted} judul buku awal.`);
+  }
+
+  if (wasEmpty) {
+    await pool.query(`
       INSERT INTO anggota (kode_anggota, nama, email, telepon, instansi, status) VALUES
       ('AGT-2026-001', 'Raka Pratama Putra', 'raka.pratama@kampus.ac.id', '0812-3456-7801', 'Teknik Informatika', 'aktif'),
       ('AGT-2026-002', 'Nabila Aulia Rahma', 'nabila.aulia@kampus.ac.id', '0813-4567-8902', 'Sistem Informasi', 'aktif'),
@@ -350,6 +345,11 @@ async function initMysql() {
         .replace(/USE\s+`?[^;\s`]+`?\s*;/i, '');
       await conn.query(sql);
       console.log(`[DB] Database MySQL "${safeDbName}" berhasil dibuat & diisi data awal.`);
+    }
+
+    const seedResult = await seedCatalogBooks(conn, { isPostgres: false });
+    if (seedResult.inserted > 0) {
+      console.log(`[DB] MySQL "${safeDbName}": menambahkan ${seedResult.inserted} judul buku awal.`);
     }
 
     // Migrasi idempoten tabel users (tetap jalan walau tabel buku sudah ada)

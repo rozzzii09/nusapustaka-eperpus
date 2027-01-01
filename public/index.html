@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>roziE-perpus</title>
   <meta name="description" content="Aplikasi web perpustakaan untuk katalog buku, data anggota, dan transaksi peminjaman.">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%234f46e5'/%3E%3Cstop offset='55%25' stop-color='%237c3aed'/%3E%3Cstop offset='100%25' stop-color='%2306b6d4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M18 19h10a6 6 0 0 1 6 6v22a4 4 0 0 0-4-4H18zM46 19H36a6 6 0 0 0-6 6v22a4 4 0 0 1 4-4h12z' fill='none' stroke='%23fff' stroke-width='3.5' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f766e'/%3E%3Cpath d='M18 19h10a6 6 0 0 1 6 6v22a4 4 0 0 0-4-4H18zM46 19H36a6 6 0 0 0-6 6v22a4 4 0 0 1 4-4h12z' fill='none' stroke='%23fff' stroke-width='3.5' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="assets/css/style.css">
   <script>
     (function () {
@@ -29,7 +29,7 @@
         <div class="brand-mark" data-icon="bookOpen" data-size="21"></div>
         <div class="brand-text">
           <span class="brand-name">roziE-perpus</span>
-          <span class="brand-sub"><span class="db-dot"></span>Perpustakaan Digital</span>
+          <span class="brand-sub"><span class="db-dot"></span>Perpustakaan Kampus</span>
         </div>
       </a>
 
@@ -84,16 +84,16 @@
 
   <main class="main-content">
     <div class="container">
-      <!-- Hero Banner -->
+      <!-- Editorial Hero -->
       <section class="hero" aria-label="Ringkasan E-Perpus">
         <div class="hero-left">
           <div class="hero-eyebrow">
             <span data-icon="bookOpen" data-size="14"></span>
-            Sistem Informasi Perpustakaan
+            Perpustakaan Kampus
           </div>
-          <h1 class="hero-title">Katalog Buku &amp; Sirkulasi Peminjaman</h1>
+          <h1 class="hero-title">Koleksi Buku dan Sirkulasi</h1>
           <p class="hero-subtitle">
-            Cari koleksi buku, catat peminjaman maupun pengembalian, dan kelola data anggota perpustakaan.
+            Cari buku berdasarkan judul, penulis, atau ISBN. Anggota bisa meminjam langsung, admin mengelola stok dan pengembalian.
           </p>
           <div class="hero-search-wrap">
             <span class="hero-search-icon" data-icon="search" data-size="18"></span>
@@ -101,34 +101,29 @@
               type="search"
               id="heroSearch"
               class="hero-search"
-              placeholder="Cari judul buku, penulis, ISBN, peminjam, atau anggota..."
+              placeholder="Cari judul buku, penulis, ISBN, atau lokasi rak..."
               autocomplete="off"
             >
             <span class="hero-kbd">Ctrl K</span>
           </div>
-        </div>
-        <div class="hero-right">
-          <div class="hero-preview-stack">
-            <div class="hero-mini-covers" aria-hidden="true">
-              <div class="hero-mini-book" style="background: var(--cover-indigo);"></div>
-              <div class="hero-mini-book" style="background: var(--cover-emerald);"></div>
-              <div class="hero-mini-book" style="background: var(--cover-rose);"></div>
-            </div>
-            <div class="hero-stack-info">
-              <strong id="heroHighlightTitle">Koleksi siap dipinjam hari ini</strong>
-              <span id="heroHighlightSub">Sinkronisasi real-time dengan database db_eperpus.</span>
-            </div>
-          </div>
           <div class="hero-actions">
-            <button type="button" class="btn btn-hero-light" id="btnHeroLoan">
-              <span data-icon="plus" data-size="17"></span>
+            <button type="button" class="btn btn-primary" id="btnHeroLoan">
+              <span data-icon="plus" data-size="16"></span>
               Pinjam Buku
             </button>
-            <button type="button" class="btn btn-hero-glass" id="btnHeroBook" data-role="admin">
-              <span data-icon="bookOpen" data-size="17"></span>
+            <button type="button" class="btn btn-secondary" id="btnHeroBook" data-role="admin">
+              <span data-icon="bookOpen" data-size="16"></span>
               Tambah Buku
             </button>
+            <span class="hero-status-line" id="heroHighlightSub"></span>
           </div>
+        </div>
+        <div class="hero-right">
+          <div class="shelf-head">
+            <span class="shelf-label">Pilihan Koleksi</span>
+            <span class="shelf-meta" id="heroHighlightTitle">Memuat...</span>
+          </div>
+          <div class="featured-shelf" id="heroFeaturedShelf" aria-label="Buku pilihan"></div>
         </div>
       </section>
 
@@ -222,7 +217,7 @@
               </select>
               <select id="bookSort" class="select" aria-label="Urutkan buku">
                 <option value="terbaru">Terbaru</option>
-                <option value="judul">Judul (A–Z)</option>
+                <option value="judul">Judul (A-Z)</option>
                 <option value="tahun">Tahun Terbaru</option>
                 <option value="stok">Stok Terbanyak</option>
               </select>
@@ -256,7 +251,7 @@
         <div class="section-header">
           <div>
             <h2 class="section-title" id="loanSectionTitle">Sirkulasi Peminjaman</h2>
-            <p class="section-subtitle" id="loanResultInfo">Kelola transaksi pinjam, pengembalian 1-klik, dan denda otomatis.</p>
+            <p class="section-subtitle" id="loanResultInfo">Catat peminjaman, pengembalian, dan denda keterlambatan.</p>
           </div>
           <div class="section-actions">
             <button type="button" class="btn btn-primary" id="btnAddLoanSection">
@@ -291,7 +286,7 @@
         <div class="section-header">
           <div>
             <h2 class="section-title">Data Anggota</h2>
-            <p class="section-subtitle" id="memberResultInfo">Kelola keanggotaan pembaca dan pantau pinjaman aktif.</p>
+            <p class="section-subtitle" id="memberResultInfo">Daftar keanggotaan dan jumlah buku yang sedang dipinjam.</p>
           </div>
           <div class="section-actions">
             <button type="button" class="btn btn-primary" id="btnAddMemberSection">
@@ -389,7 +384,7 @@
                 <input type="file" name="sampul_file" id="bookCoverFile" accept="image/jpeg,image/png,image/webp" class="sr-only">
               </label>
               <button type="button" class="btn btn-ghost btn-sm" id="btnRemoveCover" style="display: none;">Hapus Gambar</button>
-              <span class="form-hint" style="text-align: center;">Opsional • Maks 3 MB</span>
+              <span class="form-hint" style="text-align: center;">Opsional, maks 3 MB</span>
             </div>
 
             <div class="form-grid">

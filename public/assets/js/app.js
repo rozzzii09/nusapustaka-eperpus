@@ -52,7 +52,7 @@
   }
 
   function formatDateID(isoDate) {
-    if (!isoDate) return '—';
+    if (!isoDate) return '-';
     const [y, m, d] = isoDate.split('-').map(Number);
     if (!y || !m || !d) return isoDate;
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
@@ -86,12 +86,12 @@
 
   function avatarGradient(name) {
     const palettes = [
-      'linear-gradient(135deg, #4f46e5, #7c3aed)',
-      'linear-gradient(135deg, #059669, #06b6d4)',
-      'linear-gradient(135deg, #d97706, #f97316)',
-      'linear-gradient(135deg, #e11d48, #ec4899)',
-      'linear-gradient(135deg, #0891b2, #3b82f6)',
-      'linear-gradient(135deg, #7c3aed, #db2777)',
+      '#1d4e4f',
+      '#243b61',
+      '#752438',
+      '#9a5425',
+      '#52355e',
+      '#1d5244',
     ];
     let sum = 0;
     const s = String(name || '');
@@ -269,11 +269,45 @@
   /* -------------------- Rendering -------------------- */
   function renderAll() {
     renderStats();
+    renderFeaturedShelf();
     renderCategoryPills();
     renderCategorySelect();
     renderBooks();
     renderLoans();
     renderMembers();
+  }
+
+  function renderFeaturedShelf() {
+    const shelf = $('#heroFeaturedShelf');
+    if (!shelf) return;
+    const available = state.buku.filter((b) => b.stok_tersedia > 0);
+    const pool = available.length >= 3 ? available : state.buku;
+    const picked = [];
+    const seenCat = new Set();
+    for (const book of pool) {
+      if (picked.length >= 3) break;
+      if (!seenCat.has(book.kategori)) {
+        picked.push(book);
+        seenCat.add(book.kategori);
+      }
+    }
+    for (const book of pool) {
+      if (picked.length >= 3) break;
+      if (!picked.some((p) => p.id === book.id)) picked.push(book);
+    }
+
+    if (picked.length === 0) {
+      shelf.innerHTML = '';
+      return;
+    }
+
+    shelf.innerHTML = picked.map((b) => `
+      <button type="button" class="shelf-item" data-action="detail-book" data-id="${b.id}" title="${esc(b.judul)}">
+        ${renderCoverHtml(b, 'size-sm')}
+        <span class="shelf-item-title">${esc(b.judul)}</span>
+        <span class="shelf-item-author">${esc(b.penulis)}</span>
+      </button>
+    `).join('');
   }
 
   function renderStats() {
@@ -313,19 +347,24 @@
     }
 
     // Hero highlight
-    $('#heroHighlightTitle').textContent = `${s.stok_tersedia ?? 0} eksemplar siap dipinjam`;
+    $('#heroHighlightTitle').textContent = `${s.total_judul ?? 0} judul`;
     $('#heroHighlightSub').textContent = lateCount > 0
-      ? `Perhatian: ${lateCount} peminjaman melewati jatuh tempo.`
-      : `${s.total_judul ?? 0} judul tersedia untuk ${s.anggota_aktif ?? 0} anggota aktif.`;
+      ? `${lateCount} peminjaman melewati jatuh tempo.`
+      : `${s.stok_tersedia ?? 0} eksemplar siap dipinjam.`;
   }
 
   function renderCategoryPills() {
     const container = $('#categoryPills');
+    const counts = {};
+    state.buku.forEach((b) => {
+      if (b.kategori) counts[b.kategori] = (counts[b.kategori] || 0) + 1;
+    });
     const items = ['all', ...state.categories];
     container.innerHTML = items.map((cat) => {
       const active = state.filters.bookCategory === cat ? 'active' : '';
-      const label = cat === 'all' ? 'Semua Kategori' : cat;
-      return `<button type="button" class="filter-pill ${active}" data-cat="${esc(cat)}">${esc(label)}</button>`;
+      const label = cat === 'all' ? 'Semua' : cat;
+      const count = cat === 'all' ? state.buku.length : (counts[cat] || 0);
+      return `<button type="button" class="filter-pill ${active}" data-cat="${esc(cat)}"><span>${esc(label)}</span><span class="pill-count">${count}</span></button>`;
     }).join('');
   }
 
@@ -589,7 +628,7 @@
                   <td data-label="Peminjam">
                     <div>
                       <div class="cell-title">${esc(p.anggota_nama)}</div>
-                      <div class="cell-sub">${esc(p.anggota_kode)} • ${esc(p.anggota_instansi)}</div>
+                      <div class="cell-sub">${esc(p.anggota_kode)} (${esc(p.anggota_instansi)})</div>
                     </div>
                   </td>
                   <td data-label="Jadwal">
@@ -667,7 +706,7 @@
                 <td data-label="Kontak">
                   <div>
                     <div style="font-weight: 600;">${esc(a.email)}</div>
-                    <div class="cell-sub">${esc(a.telepon || '—')}</div>
+                    <div class="cell-sub">${esc(a.telepon || '-')}</div>
                   </div>
                 </td>
                 <td data-label="Instansi">${esc(a.instansi)}</td>
@@ -833,7 +872,7 @@
             </div>
             <div class="detail-item">
               <div class="detail-item-label">Penerbit</div>
-              <div class="detail-item-val">${esc(book.penerbit || '—')}</div>
+              <div class="detail-item-val">${esc(book.penerbit || '-')}</div>
             </div>
             <div class="detail-item">
               <div class="detail-item-label">Tahun Terbit</div>
@@ -841,7 +880,7 @@
             </div>
             <div class="detail-item">
               <div class="detail-item-label">ISBN</div>
-              <div class="detail-item-val">${esc(book.isbn || '—')}</div>
+              <div class="detail-item-val">${esc(book.isbn || '-')}</div>
             </div>
             <div class="detail-item">
               <div class="detail-item-label">Sedang Dipinjam</div>
@@ -914,7 +953,7 @@
         const isCurrent = loan && loan.anggota_id === a.id;
         const disabled = !isCurrent && a.status !== 'aktif' ? 'disabled' : '';
         const suffix = a.status !== 'aktif' ? ' [Nonaktif]' : '';
-        return `<option value="${a.id}" ${disabled}>${esc(a.nama)} — ${esc(a.instansi)}${suffix}</option>`;
+        return `<option value="${a.id}" ${disabled}>${esc(a.nama)} (${esc(a.instansi)})${suffix}</option>`;
       }).join('');
     } else {
       $('#loanMemberSelectGroup').style.display = 'none';
@@ -977,15 +1016,15 @@
       summaryEl.className = 'callout warning';
       summaryEl.innerHTML = `
         <strong>${esc(loan.buku_judul)}</strong><br>
-        Peminjam: ${esc(loan.anggota_nama)} • Tempo: ${formatDateID(loan.tanggal_jatuh_tempo)}<br>
-        Terlambat <strong>${lateDays} hari</strong> — estimasi denda <strong>${formatRupiah(fine)}</strong>.
+        Peminjam: ${esc(loan.anggota_nama)}, jatuh tempo ${formatDateID(loan.tanggal_jatuh_tempo)}.<br>
+        Terlambat <strong>${lateDays} hari</strong>, estimasi denda <strong>${formatRupiah(fine)}</strong>.
       `;
     } else {
       summaryEl.className = 'callout success';
       summaryEl.innerHTML = `
         <strong>${esc(loan.buku_judul)}</strong><br>
-        Peminjam: ${esc(loan.anggota_nama)} • Tempo: ${formatDateID(loan.tanggal_jatuh_tempo)}<br>
-        Pengembalian <strong>tepat waktu</strong> — tidak ada denda.
+        Peminjam: ${esc(loan.anggota_nama)}, jatuh tempo ${formatDateID(loan.tanggal_jatuh_tempo)}.<br>
+        Pengembalian <strong>tepat waktu</strong>, tidak ada denda.
       `;
     }
   }
@@ -1233,7 +1272,7 @@
         if (b) openBookModal(b);
       } else if (action === 'delete-book') {
         const b = state.buku.find((x) => x.id === id);
-        if (b) openConfirmDelete('book', b.id, `Yakin ingin menghapus buku "${b.judul}" dari database MySQL?`);
+        if (b) openConfirmDelete('book', b.id, `Yakin ingin menghapus buku "${b.judul}" dari katalog?`);
       } else if (action === 'borrow-book') {
         openLoanModal(null, id);
       } else if (action === 'return-loan') {

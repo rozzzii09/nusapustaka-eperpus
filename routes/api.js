@@ -6,6 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
 const db = require('../config/database');
+const { DEFAULT_CATEGORIES, ALLOWED_COVER_THEMES } = require('../config/catalog-seed');
 const {
   hashPassword,
   verifyPassword,
@@ -22,15 +23,6 @@ router.use(attachUser);
 
 const IS_VERCEL = Boolean(process.env.VERCEL);
 const DENDA_PER_HARI = Number(process.env.DENDA_PER_HARI || 1000);
-const ALLOWED_COVER_THEMES = ['indigo', 'emerald', 'amber', 'rose', 'cyan', 'violet'];
-const DEFAULT_CATEGORIES = [
-  'Teknologi & Pemrograman',
-  'Fiksi & Sastra',
-  'Bisnis & Ekonomi',
-  'Sejarah & Filsafat',
-  'Desain & Kreatif',
-  'Sains & Matematika',
-];
 
 const UPLOAD_DIR = path.join(__dirname, '..', 'public', 'uploads', 'covers');
 if (!IS_VERCEL && !fs.existsSync(UPLOAD_DIR)) {
