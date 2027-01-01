@@ -434,11 +434,26 @@
   function renderCategorySelect() {
     const select = $('#bookKategori');
     const current = select.value;
-    select.innerHTML = state.categories
-      .map((cat) => `<option value="${esc(cat)}">${esc(cat)}</option>`)
-      .join('');
-    if (current && state.categories.includes(current)) {
+    select.innerHTML = [
+      ...state.categories.map((cat) => `<option value="${esc(cat)}">${esc(cat)}</option>`),
+      `<option value="__custom__">+ Tambah Kategori Baru...</option>`,
+    ].join('');
+    if (current && (state.categories.includes(current) || current === '__custom__')) {
       select.value = current;
+    }
+  }
+
+  function syncCustomCategoryField(shouldFocus = false) {
+    const isCustom = $('#bookKategori').value === '__custom__';
+    const wrap = $('#bookKategoriCustomWrap');
+    const input = $('#bookKategoriCustom');
+    if (!wrap || !input) return;
+    wrap.style.display = isCustom ? 'block' : 'none';
+    input.required = isCustom;
+    if (isCustom) {
+      if (shouldFocus) setTimeout(() => input.focus(), 40);
+    } else {
+      input.value = '';
     }
   }
 
@@ -852,7 +867,10 @@
     const color = $('#bookColor').value || 'indigo';
     box.className = `book-cover-3d size-md theme-${color}`;
 
-    const cat = $('#bookKategori').value || 'Kategori';
+    const rawCat = $('#bookKategori').value;
+    const cat = rawCat === '__custom__'
+      ? ($('#bookKategoriCustom').value.trim() || 'Kategori Baru')
+      : (rawCat || 'Kategori');
     const title = $('#bookJudul').value.trim() || 'Judul Buku';
     const author = $('#bookPenulis').value.trim() || 'Nama Penulis';
 
@@ -888,6 +906,7 @@
     $('#bookRemoveCover').value = '0';
     $('#bookRemovePdf').value = '0';
     $('#bookPdfFile').value = '';
+    $('#bookKategoriCustom').value = '';
     updatePdfChip('');
     if (state.previewObjectUrl) {
       URL.revokeObjectURL(state.previewObjectUrl);
@@ -901,7 +920,11 @@
       $('#bookJudul').value = book.judul;
       $('#bookPenulis').value = book.penulis;
       $('#bookPenerbit').value = book.penerbit || '';
-      $('#bookKategori').value = book.kategori;
+      $('#bookKategori').value = state.categories.includes(book.kategori) ? book.kategori : '__custom__';
+      if (!state.categories.includes(book.kategori)) {
+        $('#bookKategoriCustom').value = book.kategori || '';
+      }
+      syncCustomCategoryField(false);
       $('#bookTahun').value = book.tahun_terbit;
       $('#bookStok').value = book.stok_total;
       $('#bookRak').value = book.lokasi_rak || 'Rak A-01';
@@ -942,6 +965,7 @@
       $('#bookPdfUrl').value = '';
       $('#bookKontenEbook').value = '';
       $('.form-collapse')?.removeAttribute('open');
+      syncCustomCategoryField(false);
       updateCoverPreview();
     }
 
@@ -1701,13 +1725,16 @@
     });
 
     // Book live cover preview inputs
-    ['bookJudul', 'bookPenulis', 'bookKategori', 'bookSampulUrl'].forEach((id) => {
+    ['bookJudul', 'bookPenulis', 'bookKategori', 'bookKategoriCustom', 'bookSampulUrl'].forEach((id) => {
       const el = document.getElementById(id);
       el.addEventListener('input', () => {
         if (id === 'bookSampulUrl') $('#bookRemoveCover').value = '0';
         updateCoverPreview(state.previewObjectUrl);
       });
-      el.addEventListener('change', () => updateCoverPreview(state.previewObjectUrl));
+      el.addEventListener('change', () => {
+        if (id === 'bookKategori') syncCustomCategoryField(true);
+        updateCoverPreview(state.previewObjectUrl);
+      });
     });
 
     $$('.swatch-btn').forEach((sw) => {
@@ -1792,6 +1819,17 @@
       btn.textContent = 'Menyimpan...';
       try {
         const formData = new FormData(e.target);
+        if (formData.get('kategori') === '__custom__') {
+          const customCat = $('#bookKategoriCustom').value.trim();
+          if (!customCat) {
+            showToast('Masukkan nama kategori baru.', 'error');
+            $('#bookKategoriCustom').focus();
+            btn.disabled = false;
+            btn.textContent = oldText;
+            return;
+          }
+          formData.set('kategori', customCat);
+        }
         const id = formData.get('id');
         const res = id
           ? await apiRequest(`/buku/${id}`, { method: 'PUT', body: formData })
