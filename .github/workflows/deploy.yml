@@ -1,4 +1,4 @@
-name: CI/CD -> Test & Deploy E-Perpus to Vercel Production
+name: CI/CD -> Test & Deploy roziE-perpus to Vercel Production
 
 on:
   push:

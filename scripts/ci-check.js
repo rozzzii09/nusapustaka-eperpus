@@ -29,7 +29,7 @@ const requiredFiles = [
 
 let failed = false;
 
-console.log('=== NusaPustaka E-Perpus CI Check ===');
+console.log('=== roziE-perpus CI Check ===');
 
 // 1. Cek sintaks semua file JS
 for (const rel of jsFiles) {

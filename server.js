@@ -42,7 +42,7 @@ async function startServer() {
     await ensureDatabase();
     app.listen(PORT, () => {
       console.log('========================================================');
-      console.log(`  NusaPustaka • E-Perpus (Node.js + ${getDriverName()})`);
+      console.log(`  roziE-perpus (Node.js + ${getDriverName()})`);
       console.log(`  Server aktif di : http://localhost:${PORT}`);
       console.log(`  Health check    : http://localhost:${PORT}/api/health`);
       console.log('========================================================');

@@ -1,5 +1,5 @@
 -- ==========================================================
--- E-Perpus (NusaPustaka) - Database Schema & Seed Data
+-- roziE-perpus - Database Schema & Seed Data
 -- Engine: MySQL 8.0+ / MariaDB (Laragon)
 -- Charset: utf8mb4_unicode_ci
 -- ==========================================================

@@ -1,5 +1,5 @@
 {
-  "name": "nusapustaka-eperpus",
+  "name": "rozie-perpus",
   "version": "1.0.0",
   "description": "Aplikasi Web E-Perpus Modern & Responsif berbasis Node.js, Express, dan MySQL dengan CI/CD GitHub Actions",
   "main": "server.js",

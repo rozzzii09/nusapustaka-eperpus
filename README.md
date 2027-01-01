@@ -1,4 +1,4 @@
-# E-Perpus NusaPustaka
+# roziE-perpus
 
 Aplikasi web sederhana untuk pencatatan katalog buku, data anggota, dan transaksi peminjaman maupun pengembalian buku menggunakan Node.js dan Express. Untuk lokal memakai MySQL Laragon, sedangkan versi online memakai PostgreSQL (Neon) di Vercel.
 
@@ -31,4 +31,4 @@ Pengguna baru juga dapat mendaftar sendiri sebagai Anggota lewat tombol **Masuk*
 
 ## Demo
 
-https://nusapustaka-eperpus.vercel.app
+https://rozie-perpus.vercel.app

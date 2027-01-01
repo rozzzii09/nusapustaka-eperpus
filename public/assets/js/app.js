@@ -1,5 +1,5 @@
 /* ==========================================================
-   NusaPustaka • E-Perpus Frontend Logic (Vanilla JS + Fetch)
+   roziE-perpus Frontend Logic (Vanilla JS + Fetch)
    ========================================================== */
 (function () {
   'use strict';
@@ -210,7 +210,7 @@
 
   function switchAuthTab(tab) {
     const isLogin = tab === 'login';
-    $('#modalAuthTitle').textContent = isLogin ? 'Masuk ke NusaPustaka' : 'Daftar Akun Anggota';
+    $('#modalAuthTitle').textContent = isLogin ? 'Masuk ke roziE-perpus' : 'Daftar Akun Anggota';
     $$('.auth-tab').forEach((b) => b.classList.toggle('active', b.dataset.authTab === tab));
     $('#formLogin').classList.toggle('active', isLogin);
     $('#formRegister').classList.toggle('active', !isLogin);
