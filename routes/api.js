@@ -475,7 +475,7 @@ router.get('/bootstrap', async (req, res, next) => {
 router.get('/buku/:id/read', async (req, res, next) => {
   try {
     const id = Number(req.params.id || 0);
-    if (id <= 0) {
+    if (!Number.isInteger(id) || id <= 0) {
       return sendJson(res, false, 'ID buku tidak valid.', null, 400);
     }
 
